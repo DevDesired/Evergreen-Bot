@@ -1,0 +1,77 @@
+"""Small SQLite store: cases, tickets and settings."""
+import json
+import os
+import sqlite3
+import time
+
+
+class Store:
+    def __init__(self, path):
+        if os.path.dirname(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        self.db = sqlite3.connect(path)
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, user_id INTEGER NOT NULL,
+                mod_id INTEGER NOT NULL, reason TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+                auto INTEGER NOT NULL DEFAULT 0, removed INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS cases_user ON cases (user_id);
+            CREATE TABLE IF NOT EXISTS tickets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, user_id INTEGER NOT NULL,
+                channel_id INTEGER UNIQUE, claimed_by INTEGER, closed_at INTEGER, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """)
+        self.db.commit()
+
+    def run(self, sql, *args):
+        with self.db:
+            return self.db.execute(sql, args)
+
+    # settings
+    def get(self, name, default=None):
+        row = self.run("SELECT value FROM settings WHERE name = ?", name).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set(self, name, value):
+        self.run("INSERT OR REPLACE INTO settings VALUES (?, ?)", name, json.dumps(value))
+
+    # cases
+    def add_case(self, kind, user_id, mod_id, reason, detail="", auto=False):
+        return self.run(
+            "INSERT INTO cases (kind, user_id, mod_id, reason, detail, auto, at) VALUES (?,?,?,?,?,?,?)",
+            kind, user_id, mod_id, reason, detail, int(auto), int(time.time())).lastrowid
+
+    def case(self, case_id):
+        return self.run("SELECT * FROM cases WHERE id = ?", case_id).fetchone()
+
+    def cases_for(self, user_id):
+        return self.run("SELECT * FROM cases WHERE user_id = ? AND removed = 0 ORDER BY id DESC", user_id).fetchall()
+
+    def warning_count(self, user_id):
+        return self.run("SELECT COUNT(*) FROM cases WHERE user_id = ? AND kind = 'warn' AND removed = 0",
+                        user_id).fetchone()[0]
+
+    def recent_auto_warnings(self, user_id, seconds):
+        return self.run("SELECT COUNT(*) FROM cases WHERE user_id = ? AND auto = 1 AND removed = 0 AND at > ?",
+                        user_id, int(time.time()) - seconds).fetchone()[0]
+
+    def remove_case(self, case_id):
+        self.run("UPDATE cases SET removed = 1 WHERE id = ?", case_id)
+
+    # tickets
+    def add_ticket(self, kind, user_id):
+        return self.run("INSERT INTO tickets (kind, user_id, at) VALUES (?,?,?)",
+                        kind, user_id, int(time.time())).lastrowid
+
+    def ticket_in(self, channel_id):
+        return self.run("SELECT * FROM tickets WHERE channel_id = ? AND closed_at IS NULL", channel_id).fetchone()
+
+    def open_tickets(self, user_id):
+        return self.run("SELECT * FROM tickets WHERE user_id = ? AND channel_id IS NOT NULL AND closed_at IS NULL",
+                        user_id).fetchall()
+
+    def update_ticket(self, ticket_id, **values):
+        cols = ", ".join(f"{k} = ?" for k in values)
+        self.run(f"UPDATE tickets SET {cols} WHERE id = ?", *values.values(), ticket_id)
