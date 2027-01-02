@@ -47,7 +47,7 @@ MAX_OPEN_TICKETS = 2      # per person
 # The node counter at the top of the channel list. It is made the first time the bot starts.
 STATS_URL = "https://analyzer.evergreenmesh.com/api/stats"
 # One emoji for each number in its name. A type with none heard is left out.
-COUNTER_ICONS = {"repeaters": "📡", "companions": "📱", "rooms": "💬", "sensors": "🌡️", "observers": "👀"}
+COUNTER_ICONS = {"repeaters": "📡", "companions": "📱", "observers": "👀"}
 STATUS_SECONDS = 30       # how often the bot's status switches to the next number
 COUNTER_MINUTES = 10      # Discord only allows 2 renames every 10 minutes, so do not go below 6
 

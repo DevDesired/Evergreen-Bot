@@ -19,6 +19,7 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 | `/ticket add` `/ticket remove` `/ticket close` `/ticket panel` | Staff | Manage tickets |
 | `/dm reply` `/dm close` `/dm block` `/dm unblock` | Staff | Answer people who message the bot. They see the reply as coming from the team |
 | `/regions` | Everyone | Explains MeshCore regions, with links to the website |
+| `/observers` | Admin | Post a fresh list of who is feeding the analyzer in the observer status channel |
 | `/announce` | Admin | Post in the announcements channel, with a preview first |
 
 **Suggestions:** anything posted in the suggestions channel becomes a card people can vote on, with Accept and Reject buttons that only admins can use.

@@ -31,7 +31,7 @@ class Counter(commands.Cog):
 
     @staticmethod
     def channel_name(stats):
-        """Like '📡 278 📱 28 💬 23'."""
+        """Like '📡 278 📱 28 👀 9'."""
         numbers = {**(stats.get("counts") or {}), "observers": stats.get("totalObservers")}
         parts = [f"{icon} {numbers[kind]:,}" for kind, icon in c.COUNTER_ICONS.items()
                  if isinstance(numbers.get(kind), int) and numbers[kind] > 0]

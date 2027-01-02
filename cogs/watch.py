@@ -6,10 +6,11 @@ from datetime import datetime
 
 import aiohttp
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 import config as c
-from util import cut, embed, say_duration
+from util import admin_only, cut, embed, reply, say_duration, who
 
 log = logging.getLogger("evergreen.watch")
 CHECK_MINUTES = 2
@@ -147,9 +148,9 @@ class Watch(commands.Cog):
         return embed(f"🟠 {len(keys)} repeaters not heard in {days}" if many else f"🟠 Repeater not heard in {days}", text, c.AMBER)
 
     @staticmethod
-    def listed(keys, line):
+    def listed(keys, line, show=SHOW):
         rows, size = [], 0
-        for k in keys[:SHOW]:
+        for k in keys[:show]:
             row = line(k)
             size += len(row) + 1
             if size > 3600:
@@ -166,6 +167,47 @@ class Watch(commands.Cog):
             if seconds >= size:
                 return say_duration(seconds // size * size)
         return "a minute"
+
+    @app_commands.command(description="Post a fresh list of online observers in the observer status channel.")
+    @app_commands.default_permissions(manage_messages=True)
+    @app_commands.guild_only()
+    @admin_only()
+    async def observers(self, i: discord.Interaction):
+        await i.response.defer(ephemeral=True, thinking=True)
+        try:
+            found = await self.ask("/api/observers", "observers")
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
+            return await reply(i, embed("Could not do that", "The analyzer is not answering right now. Try again in a minute.", c.RED))
+        sent = await self.bot.post(c.WATCH_CHANNEL, self.roll_call(found, int(time.time())))
+        if sent is None:
+            return await reply(i, embed("Could not do that", f"I could not post in <#{c.WATCH_CHANNEL}>. Check my permissions there.", c.RED))
+        old = self.bot.store.get("observer_list")
+        self.bot.store.set("observer_list", sent.id)
+        if old:
+            try:        # only keep the newest list
+                self.bot.hidden.add(old)
+                await sent.channel.get_partial_message(old).delete()
+            except discord.HTTPException:
+                self.bot.hidden.discard(old)
+        await reply(i, embed("Posted", f"[See the list]({sent.jump_url})"))
+        await self.bot.audit(embed("Observer list posted", f"[Jump to it]({sent.jump_url})", c.BLUE, By=who(i.user)))
+
+    def roll_call(self, found, now):
+        found = sorted(found, key=lambda o: str(o.get("name") or "").lower())
+        online = [o for o in found if now - stamp(o.get("last_seen")) <= c.OBSERVER_MINUTES * 60]
+        offline = [o for o in found if o not in online]
+
+        def line(o):
+            area = f" ({label(o['iata'])})" if o.get("iata") else ""
+            if o in offline:
+                return f"🔴 **{label(o.get('name'))}**{area}, last heard <t:{stamp(o.get('last_seen'))}:R>"
+            return f"🟢 **{label(o.get('name'))}**{area}, {o.get('packetsLastHour') or 0:,} packets this hour"
+        text = self.listed(online + offline, line, 100) or "Nobody is feeding the analyzer right now."
+        e = embed(f"👀 Observers online: {len(online)}", text, c.GREEN if online else c.RED)
+        if offline:
+            e.add_field(name="Offline", value=str(len(offline)))
+        e.add_field(name="See more", value=f"[Observers page]({c.ANALYZER}/#/observers)")
+        return e
 
     async def say(self, e):
         return await self.bot.post(c.WATCH_CHANNEL, e) is not None
