@@ -21,8 +21,7 @@ NEXT = {"warn": "Please take a moment to read the server rules. More warnings ca
         "timeout": "You can read messages, but you cannot talk until this runs out.",
         "mute": "You can read messages, but you cannot talk until staff unmute you.",
         "kick": "You can join again with a new invite. Please follow the server rules if you do.",
-        "ban": "You can no longer join the server.\n\n**Think this was a mistake?** Press **Appeal this ban** below and tell us "
-               "why. Our staff will read it. Replies to this message do not reach us while you are banned.",
+        "ban": "You can no longer join the server.",
         "untimeout": "You can talk again.", "unmute": "You can talk again."}
 MAX_TIMEOUT = timedelta(days=28)
 Reason = app_commands.Range[str, 1, 400]
@@ -76,7 +75,7 @@ class Moderation(commands.Cog):
         e = embed(f"🌲 You were {DONE[kind]} in Evergreen Mesh", NEXT[kind], LOOK[kind][1], Reason=reason, Length=detail)
         e.set_thumbnail(url=c.LOGO)
         try:
-            await user.send(embed=e, **({"view": self.bot.get_cog("Appeals").member_view} if kind == "ban" else {}))
+            await user.send(embed=e)
             return True
         except discord.HTTPException:
             return False
