@@ -79,7 +79,14 @@ class DMs(commands.Cog):
     async def channel_for(self, member, ban):
         saved = self.bot.store.dm_for(member.id)
         channel = self.bot.get_channel(saved["channel_id"]) if saved else None
-        return (channel, False) if channel else (await self.make_channel(member, ban), True)
+        if channel is None:
+            return await self.make_channel(member, ban), True
+        if ban and channel.name.startswith("dm-"):
+            # They were already talking to us when they were banned, so turn that into an appeal
+            await channel.edit(name="appeal-" + channel.name[3:], reason="Now a ban appeal")
+            await self.introduce(channel, member, ban)
+            return channel, True
+        return channel, False
 
     @staticmethod
     def said(member, text):
@@ -144,6 +151,13 @@ class DMs(commands.Cog):
             f"{'appeal' if ban else 'dm'}-{name}", category=self.bot.get_channel(c.DM_CATEGORY), overwrites=access,
             topic=f"Private messages with {member.name} | {member.id}", reason=f"{member} messaged the bot")
         self.bot.store.open_dm(member.id, channel.id)
+        await self.introduce(channel, member, ban)
+        await self.bot.audit(embed("Ban appeal opened" if ban else "Private message conversation opened", color=c.GREEN, With=who(member),
+                                   Channel=channel.mention))
+        return channel
+
+    async def introduce(self, channel, member, ban):
+        staff = [r for r in map(self.bot.home.get_role, c.STAFF_ROLES) if r]
         past = len(self.bot.store.cases_for(member.id))
         e = embed("📬 New private message", "**`/dm reply`** answers them. They will see it as coming from the team, not from you.\n"
                   "**Typing normally** is staff only. They never see it.\n"
@@ -155,13 +169,11 @@ class DMs(commands.Cog):
             e.add_field(name="Banned for", value=util.cut(case["reason"] if case else ban.reason or "No reason on record", 1000), inline=False)
             if case:
                 e.add_field(name="Banned", value=f"<t:{case['at']}:R> by <@{case['mod_id']}>")
-            e.add_field(name="To decide", inline=False, value="**Approve:** use `/unban`. They are sent an invite.\n"
+            e.add_field(name="To decide", inline=False, value="**Accept:** type `/unban` and press Enter. They get an invite, and this channel closes by itself.\n"
                         "**Deny:** tell them with `/dm reply`, then `/dm close`. Use `/dm block` if they keep asking.")
         e.set_thumbnail(url=member.display_avatar.url)
         await channel.send(content=" ".join(r.mention for r in staff), embed=e,
                            allowed_mentions=discord.AllowedMentions(roles=staff))
-        await self.bot.audit(embed("Private message conversation opened", color=c.GREEN, With=who(member), Channel=channel.mention))
-        return channel
 
     # ---- from staff
 
@@ -206,33 +218,76 @@ class DMs(commands.Cog):
         if row is None:
             return
         await i.response.defer()
-        async with self.locks[row["user_id"]]:
-            if self.bot.store.dm_in(i.channel_id) is None:
-                return await i.followup.send(embed=embed("One moment", "This is already closing.", c.AMBER))
-            messages = [m async for m in i.channel.history(limit=None, oldest_first=True)]
-            page = transcript(f"Private messages: {i.channel.name}", messages)
-            files, skipped = await Tickets.attachments(messages, ROOM - len(page))
-            saved = await self.bot.post(
-                c.TRANSCRIPT_CHANNEL, embed("Private message conversation closed", color=c.GRAY, With=f"<@{row['user_id']}>",
-                                            Closed_by=who(i.user), Opened=f"<t:{row['at']}:f>", Messages=str(len(messages)),
-                                            Files_too_big_to_save=", ".join(skipped)),
-                files=[discord.File(io.BytesIO(page), f"{i.channel.name}.html")] + files)
-            if saved is None:
-                return await i.followup.send(embed=embed("Not closed", "I could not save the transcript, so I left this open. Check "
-                                                         "that I can post files in the transcripts channel.", c.RED))
-            self.bot.store.close_dm(row["user_id"])
+        bye = None
         if tell_them:
+            bye = embed("This conversation was closed", "Thanks for reaching out!" + (
+                "" if i.channel.name.startswith("appeal-") else " If you need anything else, just send another message here."), c.GRAY)
+        problem = await self.finish(i.channel, row["user_id"], i.user, bye)
+        if problem:
+            await i.followup.send(embed=embed("Not closed", problem, c.RED))
+
+    async def finish(self, channel, user_id, staff, bye=None, outcome=""):
+        """Save a transcript, tell them, and delete the channel. Returns what went wrong, or None."""
+        by = who(staff) if staff else "Someone using Discord's own unban button"
+        async with self.locks[user_id]:
+            row = self.bot.store.dm_in(channel.id)
+            if row is None:
+                return "This is already closing."
+            messages = [m async for m in channel.history(limit=None, oldest_first=True)]
+            page = transcript(f"Private messages: {channel.name}", messages)
+            files, skipped = await Tickets.attachments(messages, ROOM - len(page))
+            kind = "Ban appeal" if channel.name.startswith("appeal-") else "Private message conversation"
+            saved = await self.bot.post(
+                c.TRANSCRIPT_CHANNEL, embed(f"{kind} closed", color=c.GRAY, With=f"<@{user_id}>", Outcome=outcome, Closed_by=by,
+                                            Opened=f"<t:{row['at']}:f>", Messages=str(len(messages)),
+                                            Files_too_big_to_save=", ".join(skipped)),
+                files=[discord.File(io.BytesIO(page), f"{channel.name}.html")] + files)
+            if saved is None:
+                return ("I could not save the transcript, so I left this open. Check that I can post files in the transcripts channel, "
+                        "then use `/dm close`.")
+            self.bot.store.close_dm(user_id)
+        if bye:
             try:
-                user = self.bot.get_user(row["user_id"]) or await self.bot.fetch_user(row["user_id"])
-                await user.send(embed=embed("This conversation was closed", "Thanks for reaching out!" + (
-                    "" if i.channel.name.startswith("appeal-") else " If you need anything else, just send another message here."), c.GRAY))
+                user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
+                await user.send(embed=bye)
             except discord.HTTPException:
                 pass
-        await self.bot.audit(embed("Private message conversation closed", f"[Transcript]({saved.jump_url})", c.GRAY,
-                                   With=f"<@{row['user_id']}>", By=who(i.user)))
-        await i.followup.send(embed=embed("Saved", "This channel will be deleted in 10 seconds.", c.GRAY))
-        await asyncio.sleep(10)
-        await i.channel.delete(reason=f"Conversation closed by {i.user}")
+        await self.bot.audit(embed(f"{kind} closed", f"[Transcript]({saved.jump_url})", c.GRAY, With=f"<@{user_id}>", Outcome=outcome, By=by))
+        try:
+            await channel.send(embed=embed("Saved", "This channel will be deleted in 10 seconds.", c.GRAY, Outcome=outcome))
+            await asyncio.sleep(10)
+            await channel.delete(reason=f"Conversation closed by {staff or 'an unban'}")
+        except discord.HTTPException as err:
+            await self.bot.alert(embed("I could not delete a closed conversation", str(err), c.RED, Channel=channel.mention))
+        return None
+
+    def open_channel(self, user_id):
+        row = self.bot.store.dm_for(user_id)
+        return self.bot.get_channel(row["channel_id"]) if row else None
+
+    async def accepted(self, user_id, staff, bye=None):
+        """Close someone's appeal once they are unbanned."""
+        channel = self.open_channel(user_id)
+        if channel is None:
+            return
+        problem = await self.finish(channel, user_id, staff, bye, "Accepted, they were unbanned")
+        if problem and self.bot.store.dm_in(channel.id):
+            await channel.send(embed=embed("Not closed", problem, c.RED))
+
+    @commands.Cog.listener()
+    async def on_member_unban(self, guild, user):
+        """Covers unbans made in Discord's own settings. /unban closes the appeal by itself, and is done before this wakes up."""
+        if guild != self.bot.home or self.open_channel(user.id) is None:
+            return
+        await asyncio.sleep(20)
+        await self.accepted(user.id, None, self.accepted_message())
+
+    @staticmethod
+    def accepted_message(reason=""):
+        e = embed("✅ Your ban appeal was accepted", f"You are unbanned and can join again here: {c.INVITE}\n\n"
+                  "This conversation is now closed. Welcome back!", c.GREEN, From_the_team=reason)
+        e.set_thumbnail(url=c.LOGO)
+        return e
 
     @dm.command(name="block", description="Ignore someone's messages to the bot. They are not told.")
     @staff_only()

@@ -215,17 +215,36 @@ class Moderation(commands.Cog):
         case = await self.record("ban", target, i.user, reason, told=told)
         await self.finish(i, "ban", target, case, told)
 
-    @staff_cmd(description="Lift a ban. Paste their user ID.")
-    async def unban(self, i: discord.Interaction, user: discord.User, reason: Reason):
+    @staff_cmd(description="Lift a ban. In an appeal channel, just press Enter.")
+    @app_commands.describe(user="Their user ID. Leave empty in an appeal channel", reason="Optional. They will see it")
+    async def unban(self, i: discord.Interaction, user: Optional[discord.User] = None, reason: Optional[Reason] = None):
         await i.response.defer(ephemeral=True)
+        if user is None:
+            row = self.bot.store.dm_in(i.channel_id)
+            if row is None:
+                return await reply(i, embed("Who should I unban?", "Put their user ID in the **user** box. You can only leave it empty "
+                                            "inside an appeal channel.", c.RED))
+            user = await self.bot.fetch_user(row["user_id"])
         try:
-            await i.guild.unban(user, reason=f"{i.user}: {reason}")
+            await i.guild.unban(user, reason=f"{i.user}: {reason or 'no reason given'}")
         except discord.NotFound:
             return await reply(i, embed("Nothing to do", f"{user.mention} is not banned.", c.GRAY))
-        told = await self.tell(user, "unban", reason)
-        case = await self.record("unban", user, i.user, reason, told=told or None)
+        dms = self.bot.get_cog("DMs")
+        appealed = dms.open_channel(user.id) is not None
+        if appealed:
+            try:
+                await user.send(embed=dms.accepted_message(reason or ""))
+                told = True
+            except discord.HTTPException:
+                told = False
+        else:
+            told = await self.tell(user, "unban", reason or "")
+        case = await self.record("unban", user, i.user, reason or ("Appeal accepted" if appealed else "No reason given"), told=told or None)
         await reply(i, embed(f"Unban | Case {case}", f"{user.mention} can join again. " + (
-            "I sent them an invite." if told else "I could not message them, so send them an invite yourself.")))
+            "I sent them an invite." if told else "I could not message them, so send them an invite yourself.")
+                             + (" Their appeal is closing now." if appealed else "")))
+        if appealed:
+            await dms.accepted(user.id, i.user)
 
     # ---- records
 
