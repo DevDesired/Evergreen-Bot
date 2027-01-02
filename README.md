@@ -21,6 +21,9 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 | `/regions` | Everyone | Explains MeshCore regions, with links to the website |
 | `/announce` | Admin | Post in the announcements channel, with a preview first |
 
+Banned members can appeal with the button in their ban DM. Appeals show up in the mod bot channel with Approve and
+Deny buttons.
+
 The mod log records message edits (with the changed words marked), deletes and who did them, members, names,
 roles, channels and their permissions, voice, reactions, invites, server settings and every staff action.
 Message text is kept on the server for 14 days so edits and deletes can be shown (`KEEP_MESSAGES_DAYS`).

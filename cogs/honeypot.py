@@ -1,6 +1,7 @@
 """The honeypot: a channel only spam bots post in. Anyone who does is kicked and their spam is cleaned up."""
 import io
 import logging
+import pathlib
 
 import discord
 from discord.ext import commands
@@ -10,6 +11,7 @@ import util
 from util import embed, reply, who
 
 log = logging.getLogger("evergreen.honeypot")
+TREE = pathlib.Path(__file__).parent.parent / "assets" / "tree.png"
 REASON = "Posted in the honeypot channel"
 
 
@@ -18,11 +20,12 @@ class Counter(discord.ui.View):
         super().__init__(timeout=None)
         self.cog = cog
         self.show.label = f"Kicks: {cog.count():,}"
+        self.show.emoji = cog.emoji
 
-    @discord.ui.button(emoji="🍯", style=discord.ButtonStyle.secondary, custom_id="honeypot:count")
+    @discord.ui.button(style=discord.ButtonStyle.secondary, custom_id="honeypot:count")
     async def show(self, i, button):
-        await reply(i, embed("🍯 Honeypot", f"**{self.cog.count():,}** accounts kicked so far. Pressing this is safe, "
-                             "but do not post a message here."))
+        await reply(i, embed("Honeypot", f"**{self.cog.count():,}** accounts kicked so far. Pressing this button does not "
+                             "kick anyone. Posting a message in this channel does."))
 
 
 def sign():
@@ -37,6 +40,7 @@ class Honeypot(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.busy = set()       # people being kicked right now
+        self.emoji = "🌲"       # until the logo is loaded
         bot.add_view(Counter(self))
 
     def count(self):
@@ -44,7 +48,22 @@ class Honeypot(commands.Cog):
 
     @commands.Cog.listener()
     async def on_home_ready(self, guild):
+        self.emoji = await self.logo()
         await self.place_sign()
+        channel = self.bot.get_channel(c.HONEYPOT_CHANNEL)
+        if channel and not channel.permissions_for(guild.me).manage_messages:
+            log.warning("CHECK: I cannot delete messages in the honeypot channel")
+
+    async def logo(self):
+        """Our tree as an emoji that belongs to the bot, so it does not use up a server emoji slot."""
+        try:
+            for x in await self.bot.fetch_application_emojis():
+                if x.name == "evergreen_tree":
+                    return x
+            return await self.bot.create_application_emoji(name="evergreen_tree", image=TREE.read_bytes())
+        except (discord.HTTPException, OSError) as err:
+            log.warning("Could not load the logo emoji: %s", err)
+            return "🌲"
 
     async def place_sign(self):
         """Post the warning, or update the one that is already there."""
@@ -85,12 +104,26 @@ class Honeypot(commands.Cog):
         if member.id in self.busy:
             return
         self.busy.add(member.id)
+        log.info("Honeypot: %s (%s) posted", member, member.id)
         try:
             await self.catch(member, message)
+        except Exception as err:
+            log.exception("Honeypot failed on %s", member)
+            await self.bot.alert(embed("The honeypot hit a problem", str(err), c.RED, Member=who(member)))
         finally:
             self.busy.discard(member.id)
 
+    async def cannot_kick(self, member, why):
+        log.warning("Honeypot could not kick %s: %s", member, why)
+        await self.bot.alert(embed("The honeypot could not kick someone", why, c.RED, Member=who(member)))
+
     async def catch(self, member, message):
+        me = member.guild.me
+        if not me.guild_permissions.kick_members:
+            return await self.cannot_kick(member, "I do not have the **Kick Members** permission.")
+        if member.top_role >= me.top_role:
+            return await self.cannot_kick(member, f"Their highest role, {member.top_role.mention}, is above mine or the same as mine. "
+                                          "Move my role above it in Server Settings > Roles.")
         e = embed("🌲 You were kicked from Evergreen Mesh",
                   "You posted in a channel that is only there to catch spam bots.\n\n"
                   "**Did not post it yourself?** Someone may be using your account. Change your Discord password, which also "
@@ -104,9 +137,7 @@ class Honeypot(commands.Cog):
         try:
             await member.kick(reason=REASON)
         except discord.HTTPException as err:
-            await self.bot.alert(embed("The honeypot could not kick someone", f"{err}\n\nCheck that my role is above theirs.",
-                                       c.RED, Member=who(member)))
-            return
+            return await self.cannot_kick(member, str(err))
         self.bot.store.set("honeypot_kicks", self.count() + 1)
 
         posts = self.bot.store.messages_from(member.id, c.HONEYPOT_CLEAN_MINUTES * 60)

@@ -12,7 +12,7 @@ import util
 from store import Store
 
 log = logging.getLogger("evergreen")
-COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms")
+COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals")
 
 NEEDED = ("view_channel", "send_messages", "embed_links", "attach_files", "read_message_history",
           "manage_messages", "manage_channels", "manage_roles", "kick_members", "ban_members",
