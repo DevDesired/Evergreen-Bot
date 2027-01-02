@@ -96,6 +96,11 @@ class Store:
     def suggestion_on(self, message_id):
         return self.run("SELECT * FROM suggestions WHERE message_id = ?", message_id).fetchone()
 
+    def live_suggestions(self):
+        """The ones a new suggestion could be a repeat of. Rejected ones may be suggested again."""
+        return self.run("SELECT * FROM suggestions WHERE status IN ('waiting', 'accepted') AND message_id IS NOT NULL ORDER BY id DESC "
+                        "LIMIT 500").fetchall()
+
     def drop_suggestion(self, suggestion_id):
         self.run("DELETE FROM suggestions WHERE id = ?", suggestion_id)
 

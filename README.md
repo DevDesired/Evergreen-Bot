@@ -22,7 +22,8 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 | `/announce` | Admin | Post in the announcements channel, with a preview first |
 
 **Suggestions:** anything posted in the suggestions channel becomes a card people can vote on, with Accept and Reject buttons that only admins can use.
-Either one sends the person a DM with the outcome.
+Either one sends the person a DM with the outcome. If a new one uses much the same words as one that is waiting or accepted,
+the person is pointed to that one instead, with a button to post theirs anyway.
 
 **Ban appeals** happen in DMs. Discord blocks messages between a bot and someone it shares no server with, unless that
 person adds the bot to their own account. The ban DM has a button for that and a form to fill out. This needs **User
