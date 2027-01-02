@@ -17,9 +17,25 @@ from discord.ext import commands
 import config as c
 import util
 from cogs.tickets import Tickets, transcript
-from util import embed, reply, staff_only, who
+from fancy import body_text
+from util import admin_only, embed, reply, staff_only, who
 
 ROOM = 9_000_000        # bytes of files to pass along per message
+
+
+class SendForm(discord.ui.Modal):
+    text = discord.ui.TextInput(label="Message", style=discord.TextStyle.paragraph, max_length=3500,
+                                placeholder="They will see this as coming from the Evergreen Mesh Team.")
+
+    def __init__(self, cog, member, file):
+        super().__init__(title=util.cut(f"Message {member.display_name}", 45), timeout=1800)
+        self.cog, self.member, self.file = cog, member, file
+
+    async def on_submit(self, i):
+        await self.cog.reach_out(i, self.member, self.text.value.strip(), self.file)
+
+    async def on_error(self, i, error):
+        await self.cog.bot.tree.on_error(i, error)
 
 
 class DMs(commands.Cog):
@@ -163,6 +179,9 @@ class DMs(commands.Cog):
                   "**Typing normally** is staff only. They never see it.\n"
                   "**`/dm close`** saves a transcript and deletes this channel.", c.BLUE, From=who(member),
                   On_record=f"{past} past cases, see /history" if past else "Nothing")
+        sent = self.bot.store.get("reached_out", {}).get(str(member.id))
+        if sent:
+            e.add_field(name="We messaged them first", value=f"<t:{sent['at']}:R> by <@{sent['by']}>\n{util.cut(sent['text'], 850)}", inline=False)
         if ban:
             e.title, e.color = "📝 New ban appeal", c.AMBER
             case = self.bot.store.last_ban(member.id)
@@ -177,7 +196,7 @@ class DMs(commands.Cog):
 
     # ---- from staff
 
-    dm = app_commands.Group(name="dm", description="Answer someone who messaged the bot", guild_only=True,
+    dm = app_commands.Group(name="dm", description="Private messages with members", guild_only=True,
                             default_permissions=discord.Permissions(manage_messages=True))
 
     async def current(self, i):
@@ -209,6 +228,50 @@ class DMs(commands.Cog):
         await i.followup.send(embed=embed("📤 Reply sent", message, c.BLUE, Sent_by=i.user.mention, File=file.filename if file else ""))
         await self.bot.audit(embed("Private message reply sent", message, c.BLUE, To=f"<@{row['user_id']}>", By=who(i.user),
                                    File=file.filename if file else ""))
+
+    @dm.command(name="send", description="Message any member from the Evergreen Mesh Team. Opens a box to type in.")
+    @app_commands.describe(member="Who to message", file="Optional picture or file")
+    @admin_only()
+    async def dm_send(self, i: discord.Interaction, member: discord.Member, file: Optional[discord.Attachment] = None):
+        if member.bot:
+            return await reply(i, embed("Could not do that", "Bots cannot get messages from me.", c.RED))
+        if file and file.size > ROOM:
+            return await reply(i, embed("Could not do that", "That file is too big. 9 MB is the most I can send.", c.RED))
+        await i.response.send_modal(SendForm(self, member, file))
+
+    async def reach_out(self, i, member, message, file):
+        await i.response.defer(ephemeral=True, thinking=True)
+        if not message:
+            return await reply(i, embed("Not sent", "The message was empty.", c.RED))
+        message = body_text(message, self.bot.home)
+        e = embed("🌲 Evergreen Mesh Team", message)
+        e.set_thumbnail(url=c.LOGO)
+        e.set_footer(text="You can reply right here and our staff will see it.", icon_url=c.LOGO)
+        kw = {"file": await file.to_file()} if file else {}
+        try:
+            await member.send(embed=e, **kw)
+        except discord.HTTPException:
+            return await reply(i, embed("Not delivered", f"{member.mention} has their DMs turned off or blocked me.\n\n"
+                                        f"**Your message was**\n{util.cut(message, 3000)}", c.RED))
+        name = file.filename if file else ""
+        channel = self.open_channel(member.id)
+        if channel:
+            try:
+                await channel.send(embed=embed("📤 Message sent", message, c.BLUE, Sent_by=i.user.mention, File=name))
+            except discord.HTTPException:
+                pass
+            where = f"Replies go to {channel.mention}."
+        else:
+            # Remember it, so staff know what it is about if they answer
+            now = int(time.time())
+            recent = {k: v for k, v in self.bot.store.get("reached_out", {}).items() if now - v["at"] < 30 * 86400}
+            recent[str(member.id)] = {"text": message, "by": i.user.id, "at": now}
+            self.bot.store.set("reached_out", recent)
+            where = "If they reply, I will open a staff channel for it."
+        if member.id in self.bot.store.get("dm_blocked", []):
+            where = "They are blocked from messaging me, so you will not see a reply unless you use `/dm unblock`."
+        await reply(i, embed("Message sent", f"Sent to {member.mention}. {where}"))
+        await self.bot.audit(embed("Private message sent", message, c.BLUE, To=who(member), By=who(i.user), File=name))
 
     @dm.command(name="close", description="Save a transcript and close this conversation.")
     @app_commands.describe(tell_them="Let them know it was closed? Yes unless you say otherwise.")
