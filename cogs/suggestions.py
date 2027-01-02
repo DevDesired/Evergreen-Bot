@@ -1,4 +1,4 @@
-"""Turns messages in #website-suggestions into cards that staff can accept or reject."""
+"""Turns messages in #website-suggestions into cards that people vote on and admins accept or reject."""
 import asyncio
 
 import discord
@@ -28,9 +28,10 @@ class RejectForm(discord.ui.Modal, title="Reject this suggestion"):
 
 
 class Decide(discord.ui.View):
-    def __init__(self, cog):
+    def __init__(self, cog, up=0, down=0):
         super().__init__(timeout=None)
         self.cog = cog
+        self.vote_up.label, self.vote_down.label = str(up), str(down)
 
     async def on_error(self, i, error, item):
         await self.cog.bot.tree.on_error(i, error)
@@ -38,20 +39,28 @@ class Decide(discord.ui.View):
     async def allowed(self, i):
         problem = None
         row = self.cog.bot.store.suggestion_on(i.message.id)
-        if not util.is_staff(i.user):
-            problem = "Only staff can accept or reject suggestions."
+        if not util.is_admin(i.user):
+            problem = "Only admins can accept or reject suggestions."
         elif row is None or row["status"] != "waiting":
             problem = "This suggestion was already decided."
         if problem:
             await reply(i, embed("Could not do that", problem, c.RED))
         return problem is None
 
-    @discord.ui.button(label="Accept", emoji="✅", style=discord.ButtonStyle.success, custom_id="suggestion:accept")
+    @discord.ui.button(emoji="👍", style=discord.ButtonStyle.secondary, custom_id="suggestion:up", row=0)
+    async def vote_up(self, i, button):
+        await self.cog.vote(i, True)
+
+    @discord.ui.button(emoji="👎", style=discord.ButtonStyle.secondary, custom_id="suggestion:down", row=0)
+    async def vote_down(self, i, button):
+        await self.cog.vote(i, False)
+
+    @discord.ui.button(label="Accept", emoji="✅", style=discord.ButtonStyle.success, custom_id="suggestion:accept", row=1)
     async def accept(self, i, button):
         if await self.allowed(i):
             await self.cog.decide(i, "accepted")
 
-    @discord.ui.button(label="Reject", emoji="✖️", style=discord.ButtonStyle.danger, custom_id="suggestion:reject")
+    @discord.ui.button(label="Reject", emoji="✖️", style=discord.ButtonStyle.danger, custom_id="suggestion:reject", row=1)
     async def reject(self, i, button):
         if await self.allowed(i):
             await i.response.send_modal(RejectForm(self.cog))
@@ -64,6 +73,13 @@ class Suggestions(commands.Cog):
         self.view = Decide(self)
         bot.add_view(self.view)
 
+    async def vote(self, i, up):
+        row = self.bot.store.suggestion_on(i.message.id)
+        if row is None or row["status"] != "waiting":
+            return await reply(i, embed("Voting is over", "This suggestion was already decided.", c.GRAY))
+        self.bot.store.vote(row["id"], i.user.id, up)
+        await i.response.edit_message(view=Decide(self, *self.bot.store.tally(row["id"])))
+
     @commands.Cog.listener()
     async def on_message(self, m):
         if (m.channel.id != c.SUGGESTION_CHANNEL or m.author.bot or m.webhook_id
@@ -72,14 +88,15 @@ class Suggestions(commands.Cog):
             return
         number = self.bot.store.add_suggestion(m.author.id, m.content)
         files, skipped = await Tickets.attachments([m], 9_000_000)
-        e = embed(f"💡 Suggestion {number}", m.content, c.BLUE, Status="⏳ Waiting for staff", Suggested_by=m.author.mention,
+        e = embed(f"💡 Suggestion {number}", m.content, c.BLUE, Status="⏳ Waiting for review", Suggested_by=m.author.mention,
                   Files_too_big_to_keep=", ".join(skipped))
+        e.set_footer(text="Like this idea? Vote on it instead of posting it again.", icon_url=c.LOGO)
         e.set_author(name=m.author.display_name, icon_url=m.author.display_avatar.url)
         picture = next((f for f in files if f.filename.lower().endswith(PICTURES)), None)
         if picture:
             e.set_image(url=f"attachment://{picture.filename}")
         try:
-            card = await m.channel.send(embed=e, files=files, view=self.view)
+            card = await m.channel.send(embed=e, files=files, view=Decide(self))
         except discord.HTTPException as err:
             # Leave their message alone if the card could not be posted
             self.bot.store.drop_suggestion(number)
@@ -110,6 +127,9 @@ class Suggestions(commands.Cog):
         for n, field in enumerate(card.fields):
             if field.name == "Status":
                 card.set_field_at(n, name="Status", value="✅ Accepted" if good else "❌ Rejected", inline=True)
+        up, down = self.bot.store.tally(row["id"])
+        card.add_field(name="Final votes", value=f"👍 {up}   👎 {down}")
+        card.set_footer(text="Evergreen Mesh", icon_url=c.LOGO)
         try:
             await i.message.edit(embed=card, view=None)
         except discord.HTTPException:
@@ -129,7 +149,7 @@ class Suggestions(commands.Cog):
         except discord.HTTPException:
             told = "I could not DM them, because their DMs are closed or they left."
         await self.bot.audit(embed(f"Suggestion {row['id']} {status}", row["text"], color, Suggested_by=f"<@{row['user_id']}>",
-                                   By=who(i.user), Reason=reason, DM=told, Card=f"[Jump to it]({i.message.jump_url})"))
+                                   By=who(i.user), Votes=f"👍 {up}   👎 {down}", Reason=reason, DM=told, Card=f"[Jump to it]({i.message.jump_url})"))
         await reply(i, embed("Done", f"Suggestion {status}. {told}", color))
 
 

@@ -29,6 +29,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS suggestions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, text TEXT NOT NULL, message_id INTEGER UNIQUE,
                 status TEXT NOT NULL DEFAULT 'waiting', reason TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS votes (
+                suggestion_id INTEGER NOT NULL, user_id INTEGER NOT NULL, up INTEGER NOT NULL, PRIMARY KEY (suggestion_id, user_id));
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         self.db.commit()
@@ -100,6 +102,19 @@ class Store:
     def update_suggestion(self, suggestion_id, **values):
         cols = ", ".join(f"{k} = ?" for k in values)
         self.run(f"UPDATE suggestions SET {cols} WHERE id = ?", *values.values(), suggestion_id)
+
+    def vote(self, suggestion_id, user_id, up):
+        """Each person gets one vote. Pressing the same button again takes it back. Returns their vote now, or None."""
+        old = self.run("SELECT up FROM votes WHERE suggestion_id = ? AND user_id = ?", suggestion_id, user_id).fetchone()
+        if old and bool(old["up"]) == up:
+            self.run("DELETE FROM votes WHERE suggestion_id = ? AND user_id = ?", suggestion_id, user_id)
+            return None
+        self.run("INSERT OR REPLACE INTO votes VALUES (?,?,?)", suggestion_id, user_id, int(up))
+        return up
+
+    def tally(self, suggestion_id):
+        row = self.run("SELECT COALESCE(SUM(up), 0), COUNT(*) FROM votes WHERE suggestion_id = ?", suggestion_id).fetchone()
+        return row[0], row[1] - row[0]
 
     # private messages
     def dm_for(self, user_id):
