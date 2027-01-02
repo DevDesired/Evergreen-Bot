@@ -16,12 +16,13 @@ LOOK = {"warn": ("Warning", c.AMBER), "timeout": ("Timeout", c.AMBER), "untimeou
         "mute": ("Mute", c.AMBER), "unmute": ("Unmute", c.GREEN),
         "kick": ("Kick", c.RED), "ban": ("Ban", c.RED), "unban": ("Unban", c.GREEN), "note": ("Note", c.BLUE)}
 DONE = {"warn": "warned", "timeout": "timed out", "kick": "kicked", "ban": "banned", "mute": "muted",
-        "untimeout": "taken out of timeout", "unmute": "unmuted"}
+        "untimeout": "taken out of timeout", "unmute": "unmuted", "unban": "unbanned"}
 NEXT = {"warn": "Please take a moment to read the server rules. More warnings can lead to a timeout or a ban.",
         "timeout": "You can read messages, but you cannot talk until this runs out.",
         "mute": "You can read messages, but you cannot talk until staff unmute you.",
         "kick": "You can join again with a new invite. Please follow the server rules if you do.",
         "ban": "You can no longer join the server.",
+        "unban": f"Welcome back! You can join again here: {c.INVITE}",
         "untimeout": "You can talk again.", "unmute": "You can talk again."}
 MAX_TIMEOUT = timedelta(days=28)
 Reason = app_commands.Range[str, 1, 400]
@@ -75,7 +76,12 @@ class Moderation(commands.Cog):
         e = embed(f"🌲 You were {DONE[kind]} in Evergreen Mesh", NEXT[kind], LOOK[kind][1], Reason=reason, Length=detail)
         e.set_thumbnail(url=c.LOGO)
         try:
-            await user.send(embed=e)
+            extra = {}
+            if kind == "ban":
+                appeals = self.bot.get_cog("Appeals")
+                e.add_field(name="Want to appeal?", value=appeals.instructions(), inline=False)
+                extra["view"] = appeals.button()
+            await user.send(embed=e, **extra)
             return True
         except discord.HTTPException:
             return False
@@ -216,8 +222,10 @@ class Moderation(commands.Cog):
             await i.guild.unban(user, reason=f"{i.user}: {reason}")
         except discord.NotFound:
             return await reply(i, embed("Nothing to do", f"{user.mention} is not banned.", c.GRAY))
-        case = await self.record("unban", user, i.user, reason)
-        await reply(i, embed(f"Unban | Case {case}", f"{user.mention} can join again."))
+        told = await self.tell(user, "unban", reason)
+        case = await self.record("unban", user, i.user, reason, told=told or None)
+        await reply(i, embed(f"Unban | Case {case}", f"{user.mention} can join again. " + (
+            "I sent them an invite." if told else "I could not message them, so send them an invite yourself.")))
 
     # ---- records
 

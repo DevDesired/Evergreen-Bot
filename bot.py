@@ -12,7 +12,7 @@ import util
 from store import Store
 
 log = logging.getLogger("evergreen")
-COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms")
+COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals")
 
 NEEDED = ("view_channel", "send_messages", "embed_links", "attach_files", "read_message_history",
           "manage_messages", "manage_channels", "manage_roles", "kick_members", "ban_members",
@@ -65,7 +65,18 @@ class EvergreenBot(commands.Bot):
         self.home = channel.guild
         if first:
             self.tree.copy_global_to(guild=self.home)
+            self.tree.remove_command("appeal", guild=self.home)
             synced = await self.tree.sync(guild=self.home)
+            # Everything above belongs to our server only. /appeal is the one command that works in DMs,
+            # because banned people are not in the server to use it there.
+            appeal = self.tree.get_command("appeal")
+            self.tree.clear_commands(guild=None)
+            self.tree.add_command(appeal)
+            try:
+                await self.tree.sync()
+            except discord.HTTPException as err:
+                log.warning("CHECK: Ban appeals are not ready. On discord.com/developers, open Installation, turn on "
+                            "User Install and save, then run setup.sh again (%s)", err)
             log.info("Registered %d commands in %s", len(synced), self.home.name)
             self.self_check()
             self.dispatch("home_ready", self.home)

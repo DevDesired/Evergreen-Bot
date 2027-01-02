@@ -26,9 +26,6 @@ class Store:
                 content TEXT NOT NULL, files TEXT NOT NULL, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS dms (
                 user_id INTEGER PRIMARY KEY, channel_id INTEGER UNIQUE NOT NULL, at INTEGER NOT NULL);
-            CREATE TABLE IF NOT EXISTS appeals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, ban_case INTEGER NOT NULL UNIQUE,
-                status TEXT NOT NULL DEFAULT 'waiting', answer TEXT NOT NULL DEFAULT '', message_id INTEGER, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         self.db.commit()
@@ -100,26 +97,10 @@ class Store:
     def close_dm(self, user_id):
         self.run("DELETE FROM dms WHERE user_id = ?", user_id)
 
-    # ban appeals
+    # bans
     def last_ban(self, user_id):
         return self.run("SELECT * FROM cases WHERE user_id = ? AND kind = 'ban' AND removed = 0 ORDER BY id DESC LIMIT 1",
                         user_id).fetchone()
-
-    def appeal_for(self, ban_case):
-        return self.run("SELECT * FROM appeals WHERE ban_case = ?", ban_case).fetchone()
-
-    def appeal_on(self, message_id):
-        return self.run("SELECT * FROM appeals WHERE message_id = ?", message_id).fetchone()
-
-    def add_appeal(self, user_id, ban_case):
-        return self.run("INSERT INTO appeals (user_id, ban_case, at) VALUES (?,?,?)", user_id, ban_case, int(time.time())).lastrowid
-
-    def drop_appeal(self, appeal_id):
-        self.run("DELETE FROM appeals WHERE id = ?", appeal_id)
-
-    def update_appeal(self, appeal_id, **values):
-        cols = ", ".join(f"{k} = ?" for k in values)
-        self.run(f"UPDATE appeals SET {cols} WHERE id = ?", *values.values(), appeal_id)
 
     # tickets
     def add_ticket(self, kind, user_id):

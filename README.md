@@ -12,7 +12,7 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 
 | Command | Who | What it does |
 | --- | --- | --- |
-| `/warn` `/timeout` `/untimeout` `/mute` `/unmute` `/kick` `/ban` `/unban` | Staff | Act on a member. They get a DM with the reason, but never who did it (no DM for unban) |
+| `/warn` `/timeout` `/untimeout` `/mute` `/unmute` `/kick` `/ban` `/unban` | Staff | Act on a member. They get a DM with the reason, but never who did it |
 | `/history` `/note` `/removecase` | Staff | See and manage someone's record |
 | `/slowdown` `/purge` `/lock` `/unlock` | Staff | Manage a channel. `/slowdown` is 2 minutes unless you set it |
 | `/raid enable` `/raid disable` `/raid status` | Staff | Kick everyone who joins until it is turned off |
@@ -20,6 +20,10 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 | `/dm reply` `/dm close` `/dm block` `/dm unblock` | Staff | Answer people who message the bot. They see the reply as coming from the team |
 | `/regions` | Everyone | Explains MeshCore regions, with links to the website |
 | `/announce` | Admin | Post in the announcements channel, with a preview first |
+
+**Ban appeals** happen in DMs. Discord blocks messages between a bot and someone it shares no server with, unless that
+person adds the bot to their own account. The ban DM has a button for that and a form to fill out. This needs **User
+Install** turned on (Installation page) and **Public Bot** turned on (Bot page) at discord.com/developers.
 
 The mod log records message edits (with the changed words marked), deletes and who did them, members, names,
 roles, channels and their permissions, voice, reactions, invites, server settings and every staff action.

@@ -35,8 +35,8 @@ class DMs(commands.Cog):
     async def on_message(self, m):
         if m.guild is not None or m.author.bot or self.bot.home is None:
             return
-        member = self.bot.home.get_member(m.author.id)
-        if member is None or member.id in self.bot.store.get("dm_blocked", []):
+        member = self.bot.home.get_member(m.author.id) or m.author
+        if member.id in self.bot.store.get("dm_blocked", []):
             return
         now = time.monotonic()
         recent = self.recent[member.id]
@@ -47,19 +47,64 @@ class DMs(commands.Cog):
                 await self.say(m, embed("Slow down a little", "You are sending messages too fast, so the last one did not go through. "
                                         "Please wait a minute and send it again.", c.AMBER))
             return
-        async with self.locks[m.author.id]:
-            await self.receive(member, m)
+        ban = None
+        if not isinstance(member, discord.Member):
+            ban = await self.ban_of(member)
+            if ban is None:
+                return await self.say(m, embed("🌲 Evergreen Mesh", f"I can only pass along messages from people in our server. Join us here: {c.INVITE}"))
+        async with self.locks[member.id]:
+            await self.receive(member, m, ban)
 
-    async def receive(self, member, m):
+    async def ban_of(self, user):
+        try:
+            return await self.bot.home.fetch_ban(user)
+        except discord.HTTPException:
+            return None
+
+    async def appeal(self, i, text):
+        """The /appeal form, for anyone whose normal message will not send."""
+        ban = await self.ban_of(i.user) if self.bot.home else None
+        if ban is None:
+            return await reply(i, embed("You are not banned", f"You can join here: {c.INVITE}"))
+        if i.user.id in self.bot.store.get("dm_blocked", []):
+            return await reply(i, embed("Your appeal is closed", "Our staff already made a decision.", c.GRAY))
+        async with self.locks[i.user.id]:
+            try:
+                channel, _ = await self.channel_for(i.user, ban)
+                await channel.send(embed=self.said(i.user, text))
+            except discord.HTTPException as err:
+                await self.bot.alert(embed("I could not pass along a ban appeal", f"{text}\n\n{err}", c.RED, From=who(i.user)))
+        await reply(i, self.thanks(ban))
+
+    async def channel_for(self, member, ban):
         saved = self.bot.store.dm_for(member.id)
         channel = self.bot.get_channel(saved["channel_id"]) if saved else None
-        new = channel is None
+        return (channel, False) if channel else (await self.make_channel(member, ban), True)
+
+    @staticmethod
+    def said(member, text):
+        e = embed("💬 Message from member", text, c.GREEN)
+        e.set_author(name=f"{member.display_name} ({member.name})", icon_url=member.display_avatar.url)
+        return e
+
+    @staticmethod
+    def thanks(ban):
+        if ban:
+            e = embed("🌲 We got your ban appeal", "The Evergreen Mesh team has been notified. Please allow some time for someone to get "
+                      "back to you. We will reply right here.\n\nYou can add more messages or screenshots while you wait.")
+        else:
+            e = embed("🌲 Thanks for your message!",
+                      "The Evergreen Mesh team has been notified. Please allow some time for someone to get back to you. "
+                      "We will reply right here.\n\nYou can keep adding messages or screenshots. Only our staff can see them.\n\n"
+                      f"**Need help right now?** Press **I NEED A MOD** in <#{c.SUPPORT_CHANNEL}>.")
+        e.set_thumbnail(url=c.LOGO)
+        return e
+
+    async def receive(self, member, m, ban=None):
         try:
-            if new:
-                channel = await self.make_channel(member)
+            channel, new = await self.channel_for(member, ban)
             files, skipped = await Tickets.attachments([m], ROOM)
-            e = embed("💬 Message from member", m.content or "", c.GREEN)
-            e.set_author(name=f"{member.display_name} ({member.name})", icon_url=member.display_avatar.url)
+            e = self.said(member, m.content or "")
             if m.stickers:
                 e.add_field(name="Stickers", value=util.cut(", ".join(s.name for s in m.stickers), 1000))
             if skipped:
@@ -68,16 +113,10 @@ class DMs(commands.Cog):
         except discord.HTTPException as err:
             await self.bot.alert(embed("I could not pass along a private message", f"{util.cut(m.content, 1500)}\n\n{err}", c.RED,
                                        From=who(member)))
-            await self.say(m, embed("Sorry, that did not go through", "Something went wrong on our end. Please open a ticket in "
-                                    f"<#{c.SUPPORT_CHANNEL}> instead.", c.RED))
+            await self.say(m, embed("Sorry, that did not go through", "Something went wrong on our end. Our staff have been told.", c.RED))
             return
         if new:
-            e = embed("🌲 Thanks for your message!",
-                      "The Evergreen Mesh team has been notified. Please allow some time for someone to get back to you. "
-                      "We will reply right here.\n\nYou can keep adding messages or screenshots. Only our staff can see them.\n\n"
-                      f"**Need help right now?** Press **I NEED A MOD** in <#{c.SUPPORT_CHANNEL}>.")
-            e.set_thumbnail(url=c.LOGO)
-            await self.say(m, e)
+            await self.say(m, self.thanks(ban))
         else:
             try:
                 await m.add_reaction("✅")      # a quiet "got it"
@@ -91,7 +130,7 @@ class DMs(commands.Cog):
         except discord.HTTPException:
             pass
 
-    async def make_channel(self, member):
+    async def make_channel(self, member, ban=None):
         guild = self.bot.home
         see = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True,
                                           embed_links=True)
@@ -102,7 +141,7 @@ class DMs(commands.Cog):
         access.update({r: see for r in staff})
         name = re.sub(r"[^a-z0-9]+", "-", member.name.lower()).strip("-")[:60] or str(member.id)
         channel = await guild.create_text_channel(
-            f"dm-{name}", category=self.bot.get_channel(c.DM_CATEGORY), overwrites=access,
+            f"{'appeal' if ban else 'dm'}-{name}", category=self.bot.get_channel(c.DM_CATEGORY), overwrites=access,
             topic=f"Private messages with {member.name} | {member.id}", reason=f"{member} messaged the bot")
         self.bot.store.open_dm(member.id, channel.id)
         past = len(self.bot.store.cases_for(member.id))
@@ -110,6 +149,14 @@ class DMs(commands.Cog):
                   "**Typing normally** is staff only. They never see it.\n"
                   "**`/dm close`** saves a transcript and deletes this channel.", c.BLUE, From=who(member),
                   On_record=f"{past} past cases, see /history" if past else "Nothing")
+        if ban:
+            e.title, e.color = "📝 New ban appeal", c.AMBER
+            case = self.bot.store.last_ban(member.id)
+            e.add_field(name="Banned for", value=util.cut(case["reason"] if case else ban.reason or "No reason on record", 1000), inline=False)
+            if case:
+                e.add_field(name="Banned", value=f"<t:{case['at']}:R> by <@{case['mod_id']}>")
+            e.add_field(name="To decide", inline=False, value="**Approve:** use `/unban`. They are sent an invite.\n"
+                        "**Deny:** tell them with `/dm reply`, then `/dm close`. Use `/dm block` if they keep asking.")
         e.set_thumbnail(url=member.display_avatar.url)
         await channel.send(content=" ".join(r.mention for r in staff), embed=e,
                            allowed_mentions=discord.AllowedMentions(roles=staff))
@@ -145,7 +192,7 @@ class DMs(commands.Cog):
             user = self.bot.get_user(row["user_id"]) or await self.bot.fetch_user(row["user_id"])
             await user.send(embed=e, **kw)
         except discord.HTTPException:
-            return await i.followup.send(embed=embed("Not delivered", "They have left the server or turned off DMs.\n\n"
+            return await i.followup.send(embed=embed("Not delivered", "They may have left the server, turned off DMs, or removed me from their account.\n\n"
                                                      f"**Your message was**\n{util.cut(message, 3000)}", c.RED))
         await i.followup.send(embed=embed("📤 Reply sent", message, c.BLUE, Sent_by=i.user.mention, File=file.filename if file else ""))
         await self.bot.audit(embed("Private message reply sent", message, c.BLUE, To=f"<@{row['user_id']}>", By=who(i.user),
@@ -177,8 +224,8 @@ class DMs(commands.Cog):
         if tell_them:
             try:
                 user = self.bot.get_user(row["user_id"]) or await self.bot.fetch_user(row["user_id"])
-                await user.send(embed=embed("This conversation was closed", "Thanks for reaching out! If you need anything else, just "
-                                            "send another message here.", c.GRAY))
+                await user.send(embed=embed("This conversation was closed", "Thanks for reaching out!" + (
+                    "" if i.channel.name.startswith("appeal-") else " If you need anything else, just send another message here."), c.GRAY))
             except discord.HTTPException:
                 pass
         await self.bot.audit(embed("Private message conversation closed", f"[Transcript]({saved.jump_url})", c.GRAY,

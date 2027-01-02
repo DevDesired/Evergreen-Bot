@@ -47,7 +47,7 @@ COUNTER_NAME = "🌲 Active Nodes: {count}"
 STATUS_SECONDS = 30       # how often the bot's status switches to the next number
 COUNTER_MINUTES = 10      # Discord only allows 2 renames every 10 minutes, so do not go below 6
 
-INVITE = "https://discord.gg/PArja8BFaH"    # given to people whose ban appeal is approved
+INVITE = "https://discord.gg/PArja8BFaH"    # sent to people when they are unbanned
 WEBSITE = "https://evergreenmesh.com"
 LOGO = "https://evergreenmesh.com/assets/EvergreenMeshLogo.png"
 
