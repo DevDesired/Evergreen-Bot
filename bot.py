@@ -12,7 +12,7 @@ import util
 from store import Store
 
 log = logging.getLogger("evergreen")
-COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals")
+COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals", "suggestions")
 
 NEEDED = ("view_channel", "send_messages", "embed_links", "attach_files", "read_message_history",
           "manage_messages", "manage_channels", "manage_roles", "kick_members", "ban_members",
@@ -89,7 +89,7 @@ class EvergreenBot(commands.Bot):
         for perm in NEEDED:
             if not getattr(me.guild_permissions, perm):
                 problems.append(f"I am missing the server permission: {perm.replace('_', ' ')}")
-        for name in ("MOD_LOG", "MOD_BOT", "TRANSCRIPT", "SUPPORT", "ANNOUNCE", "HONEYPOT"):
+        for name in ("MOD_LOG", "MOD_BOT", "TRANSCRIPT", "SUPPORT", "ANNOUNCE", "HONEYPOT", "SUGGESTION"):
             ch = self.get_channel(getattr(c, f"{name}_CHANNEL"))
             if ch is None:
                 problems.append(f"I cannot see the {name} channel")
@@ -97,6 +97,8 @@ class EvergreenBot(commands.Bot):
             p = ch.permissions_for(me)
             if not (p.view_channel and p.send_messages and p.embed_links):
                 problems.append(f"I cannot post embeds in #{ch.name}")
+            if name in ("HONEYPOT", "SUGGESTION") and not p.manage_messages:
+                problems.append(f"I cannot delete messages in #{ch.name}")
             if name in ("MOD_LOG", "MOD_BOT", "TRANSCRIPT") and ch.permissions_for(self.home.default_role).view_channel:
                 problems.append(f"#{ch.name} can be seen by everyone. It should be staff only")
         if self.get_channel(c.TICKET_CATEGORY) is None:

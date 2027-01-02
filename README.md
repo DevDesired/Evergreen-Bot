@@ -21,6 +21,9 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 | `/regions` | Everyone | Explains MeshCore regions, with links to the website |
 | `/announce` | Admin | Post in the announcements channel, with a preview first |
 
+**Suggestions:** anything posted in the suggestions channel becomes a card with Accept and Reject buttons for staff.
+Either one sends the person a DM with the outcome.
+
 **Ban appeals** happen in DMs. Discord blocks messages between a bot and someone it shares no server with, unless that
 person adds the bot to their own account. The ban DM has a button for that and a form to fill out. This needs **User
 Install** turned on (Installation page) and **Public Bot** turned on (Bot page) at discord.com/developers.

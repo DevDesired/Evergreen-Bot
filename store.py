@@ -26,6 +26,9 @@ class Store:
                 content TEXT NOT NULL, files TEXT NOT NULL, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS dms (
                 user_id INTEGER PRIMARY KEY, channel_id INTEGER UNIQUE NOT NULL, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS suggestions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, text TEXT NOT NULL, message_id INTEGER UNIQUE,
+                status TEXT NOT NULL DEFAULT 'waiting', reason TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         self.db.commit()
@@ -83,6 +86,20 @@ class Store:
 
     def remove_case(self, case_id):
         self.run("UPDATE cases SET removed = 1 WHERE id = ?", case_id)
+
+    # suggestions
+    def add_suggestion(self, user_id, text):
+        return self.run("INSERT INTO suggestions (user_id, text, at) VALUES (?,?,?)", user_id, text, int(time.time())).lastrowid
+
+    def suggestion_on(self, message_id):
+        return self.run("SELECT * FROM suggestions WHERE message_id = ?", message_id).fetchone()
+
+    def drop_suggestion(self, suggestion_id):
+        self.run("DELETE FROM suggestions WHERE id = ?", suggestion_id)
+
+    def update_suggestion(self, suggestion_id, **values):
+        cols = ", ".join(f"{k} = ?" for k in values)
+        self.run(f"UPDATE suggestions SET {cols} WHERE id = ?", *values.values(), suggestion_id)
 
     # private messages
     def dm_for(self, user_id):

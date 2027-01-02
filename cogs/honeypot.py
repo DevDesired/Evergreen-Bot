@@ -50,9 +50,6 @@ class Honeypot(commands.Cog):
     async def on_home_ready(self, guild):
         self.emoji = await self.logo()
         await self.place_sign()
-        channel = self.bot.get_channel(c.HONEYPOT_CHANNEL)
-        if channel and not channel.permissions_for(guild.me).manage_messages:
-            log.warning("CHECK: I cannot delete messages in the honeypot channel")
 
     async def logo(self):
         """Our tree as an emoji that belongs to the bot, so it does not use up a server emoji slot."""

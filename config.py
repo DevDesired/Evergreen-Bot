@@ -18,6 +18,9 @@ ANNOUNCE_CHANNEL = 1345218183627542548     # /announce
 DM_CATEGORY = 1525333130633019505
 DM_PER_MINUTE = 10                         # ignore anyone sending more than this
 
+# Anything posted here becomes a suggestion with Accept and Reject buttons for staff
+SUGGESTION_CHANNEL = 1587988261874442290
+
 # The trap channel for spam bots. Anyone who posts there is kicked, except staff.
 HONEYPOT_CHANNEL = 1580671413642076323
 HONEYPOT_CLEAN_MINUTES = 60                # also delete what they posted elsewhere in this long
