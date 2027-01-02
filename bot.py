@@ -12,7 +12,7 @@ import util
 from store import Store
 
 log = logging.getLogger("evergreen")
-COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter")
+COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms")
 
 NEEDED = ("view_channel", "send_messages", "embed_links", "attach_files", "read_message_history",
           "manage_messages", "manage_channels", "manage_roles", "kick_members", "ban_members",
@@ -23,6 +23,8 @@ class Tree(app_commands.CommandTree):
     async def on_error(self, i, error):
         if isinstance(error, util.NotAllowed):
             text = str(error)
+        elif isinstance(error, app_commands.CommandOnCooldown):
+            text = f"That was just posted here. Try again in {int(error.retry_after) + 1} seconds."
         elif isinstance(getattr(error, "original", None), discord.Forbidden):
             text = ("Discord would not let me do that. Check that my role is above theirs in "
                     "Server Settings > Roles, and that I have the right permissions.")
@@ -39,7 +41,9 @@ class EvergreenBot(commands.Bot):
     def __init__(self, store):
         intents = discord.Intents.none()
         intents.guilds = intents.members = intents.moderation = True
+        intents.dm_messages = True
         intents.guild_messages = intents.message_content = True
+        intents.guild_reactions = intents.voice_states = intents.invites = intents.expressions = True
         super().__init__(
             command_prefix=commands.when_mentioned, help_command=None, intents=intents, tree_cls=Tree,
             max_messages=5000, allowed_mentions=discord.AllowedMentions.none(),
@@ -74,7 +78,7 @@ class EvergreenBot(commands.Bot):
         for perm in NEEDED:
             if not getattr(me.guild_permissions, perm):
                 problems.append(f"I am missing the server permission: {perm.replace('_', ' ')}")
-        for name in ("MOD_LOG", "MOD_BOT", "TRANSCRIPT", "SUPPORT", "ANNOUNCE"):
+        for name in ("MOD_LOG", "MOD_BOT", "TRANSCRIPT", "SUPPORT", "ANNOUNCE", "HONEYPOT"):
             ch = self.get_channel(getattr(c, f"{name}_CHANNEL"))
             if ch is None:
                 problems.append(f"I cannot see the {name} channel")
@@ -86,6 +90,8 @@ class EvergreenBot(commands.Bot):
                 problems.append(f"#{ch.name} can be seen by everyone. It should be staff only")
         if self.get_channel(c.TICKET_CATEGORY) is None:
             problems.append("I cannot see the Support Tickets category")
+        if self.get_channel(c.DM_CATEGORY) is None:
+            problems.append("I cannot see the category for private messages")
         for rid in c.STAFF_ROLES:
             role = self.home.get_role(rid)
             if role is None:

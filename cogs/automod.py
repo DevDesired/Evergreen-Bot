@@ -45,7 +45,7 @@ class AutoMod(commands.Cog):
     async def on_message(self, message):
         author = message.author
         if (not isinstance(author, discord.Member) or author.bot or message.webhook_id
-                or message.guild != self.bot.home or util.is_staff(author)):
+                or message.guild != self.bot.home or message.channel.id == c.HONEYPOT_CHANNEL or util.is_staff(author)):
             return
         now = time.monotonic()
         hit = self.check(message, now)

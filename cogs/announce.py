@@ -6,20 +6,25 @@ from discord import app_commands
 from discord.ext import commands
 
 import config as c
+from fancy import body_text, title_text
 from util import admin_only, embed, reply, who
 
 
 class Form(discord.ui.Modal, title="New announcement"):
     heading = discord.ui.TextInput(label="Title", max_length=200)
     body = discord.ui.TextInput(label="Message", style=discord.TextStyle.paragraph, max_length=4000,
-                                placeholder="Discord formatting like **bold** and links works here.")
+                                placeholder="**bold**, # headings, - lists, [links](https://...), :emoji:, #channels and @roles")
 
     def __init__(self, bot, everyone, image):
         super().__init__(timeout=1800)
         self.bot, self.everyone, self.image = bot, everyone, image
 
     async def on_submit(self, i):
-        e = embed(self.heading.value, self.body.value)
+        text = body_text(self.body.value, i.guild)
+        if len(text) > 4000:
+            return await reply(i, embed("Could not do that", "That is a little too long once channels and emoji are filled in. "
+                                        "Please shorten it.", c.RED))
+        e = embed(title_text(self.heading.value, i.guild) or "Announcement", text)
         if self.image:
             e.set_image(url=self.image.url)
         ping = "**It will ping @everyone.**" if self.everyone else "It will not ping anyone."

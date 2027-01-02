@@ -12,7 +12,7 @@ import config as c
 import util
 from util import embed, reply, staff_only, who
 
-# key: (button text, emoji, button color, question, pings the mods)
+# key: (button text, emoji, button color, question, urgent: shown in red)
 KINDS = {
     "general": ("General Discord Help", "💬", discord.ButtonStyle.primary, "What do you need help with?", False),
     "monitor": ("Monitor Bot Help", "📡", discord.ButtonStyle.primary, "What is going on with the monitor bot?", False),
@@ -179,8 +179,8 @@ class Tickets(commands.Cog):
         e.add_field(name="What happens next", inline=False,
                     value="Staff will reply here. Add screenshots or more detail any time. Press Close when you are done.")
         first = await channel.send(
-            content=" ".join([i.user.mention] + ([r.mention for r in staff] if urgent else [])), embed=e, view=Controls(self),
-            allowed_mentions=discord.AllowedMentions(users=[i.user], roles=staff if urgent else False))
+            content=" ".join([i.user.mention] + [r.mention for r in staff]), embed=e, view=Controls(self),
+            allowed_mentions=discord.AllowedMentions(users=[i.user], roles=staff))
         try:
             await first.pin()
         except discord.HTTPException:
@@ -188,6 +188,8 @@ class Tickets(commands.Cog):
         await reply(i, embed("Ticket opened", f"Head over to {channel.mention}."))
         await self.bot.alert(embed(f"{emoji} New ticket | {label}", util.cut(details, 300), c.RED if urgent else c.BLUE,
                                    From=who(i.user), Ticket=channel.mention))
+        await self.bot.audit(embed(f"Ticket {number} opened | {label}", util.cut(details, 1000), c.GREEN, By=who(i.user),
+                                   Ticket=f"#{channel.name}"))
 
     # ---- inside a ticket
 
@@ -207,6 +209,7 @@ class Tickets(commands.Cog):
             return await reply(i, embed("Already claimed", f"<@{ticket['claimed_by']}> has this one.", c.GRAY))
         self.bot.store.update_ticket(ticket["id"], claimed_by=i.user.id)
         await i.response.send_message(embed=embed("Ticket claimed", f"{i.user.mention} is helping with this."))
+        await self.bot.audit(embed(f"Ticket {ticket['id']} claimed", color=c.BLUE, By=who(i.user), Ticket=i.channel.mention))
 
     async def ask_close(self, i):
         ticket = await self.current(i)
@@ -227,7 +230,7 @@ class Tickets(commands.Cog):
         try:
             await i.response.send_message(embed=embed("Closing this ticket", "Saving a copy for staff first.", c.AMBER))
             messages = [m async for m in channel.history(limit=None, oldest_first=True)]
-            page = transcript(ticket, messages)
+            page = transcript(f"Ticket {ticket['id']}", messages)
             files, skipped = await self.attachments(messages, 9_000_000 - len(page))
             label = KINDS.get(ticket["kind"], (ticket["kind"],))[0]
             e = embed(f"Ticket {ticket['id']} closed | {label}", color=c.GRAY, Opened_by=f"<@{ticket['user_id']}>",
@@ -242,6 +245,8 @@ class Tickets(commands.Cog):
                                                "Staff: check that I can post files in the transcripts channel.", c.RED))
                 return
             self.bot.store.update_ticket(ticket["id"], closed_at=int(discord.utils.utcnow().timestamp()))
+            await self.bot.audit(embed(f"Ticket {ticket['id']} closed | {label}", f"[Transcript]({saved.jump_url})", c.GRAY,
+                                       Opened_by=f"<@{ticket['user_id']}>", By=who(i.user), Resolution=reason))
             await channel.send(embed=embed("Saved", "This channel will be deleted in 10 seconds.", c.GRAY))
             await asyncio.sleep(10)
             await channel.delete(reason=f"Ticket {ticket['id']} closed by {i.user}")
@@ -303,7 +308,7 @@ class Tickets(commands.Cog):
                     else embed("Could not do that", "Check that I can post in the support channel.", c.RED))
 
 
-def transcript(ticket, messages):
+def transcript(title, messages):
     """A plain web page with the whole conversation. All user text is escaped."""
     esc = html.escape
     rows = []
@@ -319,11 +324,11 @@ def transcript(ticket, messages):
         rows.append(f'<div class="msg"><b>{esc(m.author.display_name)}</b> <small>{esc(m.author.name)} | {when}</small>'
                     f"<div>{body}</div></div>")
     return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Ticket {ticket['id']}</title><style>
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{esc(title)}</title><style>
 body{{font:16px/1.5 system-ui,sans-serif;background:#0b1115;color:#edf4f7;max-width:800px;margin:0 auto;padding:20px}}
 h1{{color:#34d399;font-size:1.4rem}}small{{color:#9eb2bd}}.msg{{padding:10px 0;border-top:1px solid #243642;overflow-wrap:anywhere}}
 .embed{{border-left:4px solid #34d399;background:#121c22;padding:8px 12px;margin-top:6px}}.file{{color:#9eb2bd}}
-</style></head><body><h1>Ticket {ticket['id']}</h1>{''.join(rows)}</body></html>""".encode()
+</style></head><body><h1>{esc(title)}</h1>{''.join(rows)}</body></html>""".encode()
 
 
 async def setup(bot):

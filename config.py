@@ -14,8 +14,20 @@ SUPPORT_CHANNEL = 1432905828758978764      # the "open a ticket" message
 TICKET_CATEGORY = 1488384030301749300      # "Support Tickets", where new tickets are made
 ANNOUNCE_CHANNEL = 1345218183627542548     # /announce
 
+# Private messages to the bot. Each conversation gets its own staff channel in this category.
+DM_CATEGORY = 1525333130633019505
+DM_PER_MINUTE = 10                         # ignore anyone sending more than this
+
+# The trap channel for spam bots. Anyone who posts there is kicked, except staff.
+HONEYPOT_CHANNEL = 1580671413642076323
+HONEYPOT_CLEAN_MINUTES = 60                # also delete what they posted elsewhere in this long
+HONEYPOT_START = 2                         # kicks the old honeypot bot had already counted
+
 # Join and leave messages. None = the server's own system messages channel.
 JOIN_LEAVE_CHANNEL = None
+
+# Logging
+KEEP_MESSAGES_DAYS = 14   # how long the bot remembers message text, so it can show what was edited or deleted
 
 # Automatic warnings
 SPAM_MESSAGES = 6         # this many messages...
@@ -32,6 +44,7 @@ MAX_OPEN_TICKETS = 2      # per person
 # The node counter at the top of the channel list. It is made the first time the bot starts.
 STATS_URL = "https://analyzer.evergreenmesh.com/api/stats"
 COUNTER_NAME = "🌲 Active Nodes: {count}"
+STATUS_SECONDS = 30       # how often the bot's status switches to the next number
 COUNTER_MINUTES = 10      # Discord only allows 2 renames every 10 minutes, so do not go below 6
 
 WEBSITE = "https://evergreenmesh.com"

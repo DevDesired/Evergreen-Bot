@@ -24,11 +24,13 @@ class Members(commands.Cog):
             self.turned_away.add(member.id)
             await self.bot.get_cog("Moderation").turn_away(member)
             return
+        logs = self.bot.get_cog("Logs")
+        invite = await logs.invite_used() if logs and not member.bot else None
         new = (discord.utils.utcnow() - member.created_at).days < 7
         past = len(self.bot.store.cases_for(member.id))
         await self.bot.audit(embed("Member joined", color=c.AMBER if new or past else c.GREEN, Member=who(member),
                                    Account_made=discord.utils.format_dt(member.created_at, "R") + (" ⚠️ new account" if new else ""),
-                                   On_record=f"{past} past cases, see /history" if past else ""))
+                                   Invite=invite, On_record=f"{past} past cases, see /history" if past else ""))
         target = self.channel_id(member.guild)
         if member.bot or target is None:
             return

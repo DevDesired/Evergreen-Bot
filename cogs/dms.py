@@ -1,0 +1,212 @@
+"""Private messages to the bot. Each person gets a staff channel, and staff answer with /dm reply.
+
+Anything staff type normally in that channel stays private, so they can talk it over first.
+Members only ever see "Evergreen Mesh Team", never a staff member's name.
+"""
+import asyncio
+import io
+import re
+import time
+from collections import defaultdict, deque
+from typing import Optional
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+import config as c
+import util
+from cogs.tickets import Tickets, transcript
+from util import embed, reply, staff_only, who
+
+ROOM = 9_000_000        # bytes of files to pass along per message
+
+
+class DMs(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        self.locks = defaultdict(asyncio.Lock)          # one message at a time per person, so nobody gets two channels
+        self.recent = defaultdict(lambda: deque(maxlen=c.DM_PER_MINUTE + 1))
+        self.slowed = {}
+
+    # ---- from the member
+
+    @commands.Cog.listener()
+    async def on_message(self, m):
+        if m.guild is not None or m.author.bot or self.bot.home is None:
+            return
+        member = self.bot.home.get_member(m.author.id)
+        if member is None or member.id in self.bot.store.get("dm_blocked", []):
+            return
+        now = time.monotonic()
+        recent = self.recent[member.id]
+        recent.append(now)
+        if len(recent) > c.DM_PER_MINUTE and now - recent[0] < 60:
+            if now - self.slowed.get(member.id, -60) >= 60:
+                self.slowed[member.id] = now
+                await self.say(m, embed("Slow down a little", "You are sending messages too fast, so the last one did not go through. "
+                                        "Please wait a minute and send it again.", c.AMBER))
+            return
+        async with self.locks[m.author.id]:
+            await self.receive(member, m)
+
+    async def receive(self, member, m):
+        saved = self.bot.store.dm_for(member.id)
+        channel = self.bot.get_channel(saved["channel_id"]) if saved else None
+        new = channel is None
+        try:
+            if new:
+                channel = await self.make_channel(member)
+            files, skipped = await Tickets.attachments([m], ROOM)
+            e = embed("💬 Message from member", m.content or "", c.GREEN)
+            e.set_author(name=f"{member.display_name} ({member.name})", icon_url=member.display_avatar.url)
+            if m.stickers:
+                e.add_field(name="Stickers", value=util.cut(", ".join(s.name for s in m.stickers), 1000))
+            if skipped:
+                e.add_field(name="Files too big to pass along", value=util.cut(", ".join(skipped), 1000))
+            await channel.send(embed=e, files=files)
+        except discord.HTTPException as err:
+            await self.bot.alert(embed("I could not pass along a private message", f"{util.cut(m.content, 1500)}\n\n{err}", c.RED,
+                                       From=who(member)))
+            await self.say(m, embed("Sorry, that did not go through", "Something went wrong on our end. Please open a ticket in "
+                                    f"<#{c.SUPPORT_CHANNEL}> instead.", c.RED))
+            return
+        if new:
+            e = embed("🌲 Thanks for your message!",
+                      "The Evergreen Mesh team has been notified. Please allow some time for someone to get back to you. "
+                      "We will reply right here.\n\nYou can keep adding messages or screenshots. Only our staff can see them.\n\n"
+                      f"**Need help right now?** Press **I NEED A MOD** in <#{c.SUPPORT_CHANNEL}>.")
+            e.set_thumbnail(url=c.LOGO)
+            await self.say(m, e)
+        else:
+            try:
+                await m.add_reaction("✅")      # a quiet "got it"
+            except discord.HTTPException:
+                pass
+
+    @staticmethod
+    async def say(m, e):
+        try:
+            await m.channel.send(embed=e)
+        except discord.HTTPException:
+            pass
+
+    async def make_channel(self, member):
+        guild = self.bot.home
+        see = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, attach_files=True,
+                                          embed_links=True)
+        access = {guild.default_role: discord.PermissionOverwrite(view_channel=False),
+                  guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, embed_links=True, attach_files=True,
+                                                        read_message_history=True, manage_channels=True, manage_messages=True)}
+        staff = [r for r in map(guild.get_role, c.STAFF_ROLES) if r]
+        access.update({r: see for r in staff})
+        name = re.sub(r"[^a-z0-9]+", "-", member.name.lower()).strip("-")[:60] or str(member.id)
+        channel = await guild.create_text_channel(
+            f"dm-{name}", category=self.bot.get_channel(c.DM_CATEGORY), overwrites=access,
+            topic=f"Private messages with {member.name} | {member.id}", reason=f"{member} messaged the bot")
+        self.bot.store.open_dm(member.id, channel.id)
+        past = len(self.bot.store.cases_for(member.id))
+        e = embed("📬 New private message", "**`/dm reply`** answers them. They will see it as coming from the team, not from you.\n"
+                  "**Typing normally** is staff only. They never see it.\n"
+                  "**`/dm close`** saves a transcript and deletes this channel.", c.BLUE, From=who(member),
+                  On_record=f"{past} past cases, see /history" if past else "Nothing")
+        e.set_thumbnail(url=member.display_avatar.url)
+        await channel.send(content=" ".join(r.mention for r in staff), embed=e,
+                           allowed_mentions=discord.AllowedMentions(roles=staff))
+        await self.bot.audit(embed("Private message conversation opened", color=c.GREEN, With=who(member), Channel=channel.mention))
+        return channel
+
+    # ---- from staff
+
+    dm = app_commands.Group(name="dm", description="Answer someone who messaged the bot", guild_only=True,
+                            default_permissions=discord.Permissions(manage_messages=True))
+
+    async def current(self, i):
+        row = self.bot.store.dm_in(i.channel_id)
+        if row is None:
+            await reply(i, embed("Could not do that", "Use this inside a private message channel.", c.RED))
+        return row
+
+    @dm.command(name="reply", description="Send them a reply from the Evergreen Mesh Team.")
+    @app_commands.describe(message="What to tell them", file="Optional picture or file")
+    @staff_only()
+    async def dm_reply(self, i: discord.Interaction, message: app_commands.Range[str, 1, 3500],
+                       file: Optional[discord.Attachment] = None):
+        row = await self.current(i)
+        if row is None:
+            return
+        if file and file.size > ROOM:
+            return await reply(i, embed("Could not do that", "That file is too big. 9 MB is the most I can send.", c.RED))
+        await i.response.defer()
+        e = embed("🌲 Evergreen Mesh Team", message)
+        e.set_thumbnail(url=c.LOGO)
+        kw = {"file": await file.to_file()} if file else {}
+        try:
+            user = self.bot.get_user(row["user_id"]) or await self.bot.fetch_user(row["user_id"])
+            await user.send(embed=e, **kw)
+        except discord.HTTPException:
+            return await i.followup.send(embed=embed("Not delivered", "They have left the server or turned off DMs.\n\n"
+                                                     f"**Your message was**\n{util.cut(message, 3000)}", c.RED))
+        await i.followup.send(embed=embed("📤 Reply sent", message, c.BLUE, Sent_by=i.user.mention, File=file.filename if file else ""))
+        await self.bot.audit(embed("Private message reply sent", message, c.BLUE, To=f"<@{row['user_id']}>", By=who(i.user),
+                                   File=file.filename if file else ""))
+
+    @dm.command(name="close", description="Save a transcript and close this conversation.")
+    @app_commands.describe(tell_them="Let them know it was closed? Yes unless you say otherwise.")
+    @staff_only()
+    async def dm_close(self, i: discord.Interaction, tell_them: bool = True):
+        row = await self.current(i)
+        if row is None:
+            return
+        await i.response.defer()
+        async with self.locks[row["user_id"]]:
+            if self.bot.store.dm_in(i.channel_id) is None:
+                return await i.followup.send(embed=embed("One moment", "This is already closing.", c.AMBER))
+            messages = [m async for m in i.channel.history(limit=None, oldest_first=True)]
+            page = transcript(f"Private messages: {i.channel.name}", messages)
+            files, skipped = await Tickets.attachments(messages, ROOM - len(page))
+            saved = await self.bot.post(
+                c.TRANSCRIPT_CHANNEL, embed("Private message conversation closed", color=c.GRAY, With=f"<@{row['user_id']}>",
+                                            Closed_by=who(i.user), Opened=f"<t:{row['at']}:f>", Messages=str(len(messages)),
+                                            Files_too_big_to_save=", ".join(skipped)),
+                files=[discord.File(io.BytesIO(page), f"{i.channel.name}.html")] + files)
+            if saved is None:
+                return await i.followup.send(embed=embed("Not closed", "I could not save the transcript, so I left this open. Check "
+                                                         "that I can post files in the transcripts channel.", c.RED))
+            self.bot.store.close_dm(row["user_id"])
+        if tell_them:
+            try:
+                user = self.bot.get_user(row["user_id"]) or await self.bot.fetch_user(row["user_id"])
+                await user.send(embed=embed("This conversation was closed", "Thanks for reaching out! If you need anything else, just "
+                                            "send another message here.", c.GRAY))
+            except discord.HTTPException:
+                pass
+        await self.bot.audit(embed("Private message conversation closed", f"[Transcript]({saved.jump_url})", c.GRAY,
+                                   With=f"<@{row['user_id']}>", By=who(i.user)))
+        await i.followup.send(embed=embed("Saved", "This channel will be deleted in 10 seconds.", c.GRAY))
+        await asyncio.sleep(10)
+        await i.channel.delete(reason=f"Conversation closed by {i.user}")
+
+    @dm.command(name="block", description="Ignore someone's messages to the bot. They are not told.")
+    @staff_only()
+    async def dm_block(self, i: discord.Interaction, user: discord.User, reason: app_commands.Range[str, 1, 400]):
+        ids = self.bot.store.get("dm_blocked", [])
+        if user.id in ids:
+            return await reply(i, embed("Nothing to do", f"{user.mention} is already blocked.", c.GRAY))
+        self.bot.store.set("dm_blocked", ids + [user.id])
+        await reply(i, embed("Done", f"I will ignore messages from {user.mention}. They can still open tickets."))
+        await self.bot.audit(embed("Blocked from messaging the bot", color=c.AMBER, Member=who(user), By=who(i.user), Reason=reason))
+
+    @dm.command(name="unblock", description="Let someone message the bot again.")
+    @staff_only()
+    async def dm_unblock(self, i: discord.Interaction, user: discord.User):
+        ids = self.bot.store.get("dm_blocked", [])
+        if user.id not in ids:
+            return await reply(i, embed("Nothing to do", f"{user.mention} is not blocked.", c.GRAY))
+        self.bot.store.set("dm_blocked", [x for x in ids if x != user.id])
+        await reply(i, embed("Done", f"{user.mention} can message me again."))
+        await self.bot.audit(embed("Unblocked from messaging the bot", color=c.GREEN, Member=who(user), By=who(i.user)))
+
+
+async def setup(bot):
+    await bot.add_cog(DMs(bot))

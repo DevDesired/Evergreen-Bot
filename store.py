@@ -21,6 +21,11 @@ class Store:
             CREATE TABLE IF NOT EXISTS tickets (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, user_id INTEGER NOT NULL,
                 channel_id INTEGER UNIQUE, claimed_by INTEGER, closed_at INTEGER, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY, channel_id INTEGER NOT NULL, user_id INTEGER NOT NULL, name TEXT NOT NULL,
+                content TEXT NOT NULL, files TEXT NOT NULL, at INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS dms (
+                user_id INTEGER PRIMARY KEY, channel_id INTEGER UNIQUE NOT NULL, at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         self.db.commit()
@@ -36,6 +41,25 @@ class Store:
 
     def set(self, name, value):
         self.run("INSERT OR REPLACE INTO settings VALUES (?, ?)", name, json.dumps(value))
+
+    # recent messages, so edits and deletes can be logged even after a restart
+    def keep_message(self, m):
+        self.run("INSERT OR REPLACE INTO messages VALUES (?,?,?,?,?,?,?)", m.id, m.channel.id, m.author.id, m.author.name,
+                 m.content, ", ".join(a.filename for a in m.attachments), int(m.created_at.timestamp()))
+
+    def message(self, message_id):
+        return self.run("SELECT * FROM messages WHERE id = ?", message_id).fetchone()
+
+    def messages_from(self, user_id, seconds):
+        return self.run("SELECT * FROM messages WHERE user_id = ? AND at > ? ORDER BY at", user_id,
+                        int(time.time()) - seconds).fetchall()
+
+    def forget_messages(self, ids):
+        with self.db:
+            self.db.executemany("DELETE FROM messages WHERE id = ?", [(x,) for x in ids])
+
+    def forget_old_messages(self, days):
+        self.run("DELETE FROM messages WHERE at < ?", int(time.time()) - days * 86400)
 
     # cases
     def add_case(self, kind, user_id, mod_id, reason, detail="", auto=False):
@@ -54,11 +78,24 @@ class Store:
                         user_id).fetchone()[0]
 
     def recent_auto_warnings(self, user_id, seconds):
-        return self.run("SELECT COUNT(*) FROM cases WHERE user_id = ? AND auto = 1 AND removed = 0 AND at > ?",
+        return self.run("SELECT COUNT(*) FROM cases WHERE user_id = ? AND kind = 'warn' AND auto = 1 AND removed = 0 AND at > ?",
                         user_id, int(time.time()) - seconds).fetchone()[0]
 
     def remove_case(self, case_id):
         self.run("UPDATE cases SET removed = 1 WHERE id = ?", case_id)
+
+    # private messages
+    def dm_for(self, user_id):
+        return self.run("SELECT * FROM dms WHERE user_id = ?", user_id).fetchone()
+
+    def dm_in(self, channel_id):
+        return self.run("SELECT * FROM dms WHERE channel_id = ?", channel_id).fetchone()
+
+    def open_dm(self, user_id, channel_id):
+        self.run("INSERT OR REPLACE INTO dms VALUES (?,?,?)", user_id, channel_id, int(time.time()))
+
+    def close_dm(self, user_id):
+        self.run("DELETE FROM dms WHERE user_id = ?", user_id)
 
     # tickets
     def add_ticket(self, kind, user_id):
