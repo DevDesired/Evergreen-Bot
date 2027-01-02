@@ -31,6 +31,9 @@ class Store:
                 status TEXT NOT NULL DEFAULT 'waiting', reason TEXT NOT NULL DEFAULT '', at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS votes (
                 suggestion_id INTEGER NOT NULL, user_id INTEGER NOT NULL, up INTEGER NOT NULL, PRIMARY KEY (suggestion_id, user_id));
+            CREATE TABLE IF NOT EXISTS reports (
+                message_id INTEGER PRIMARY KEY, rule TEXT NOT NULL, user_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+                target_id INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'open', at INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         self.db.commit()
@@ -120,6 +123,17 @@ class Store:
     def tally(self, suggestion_id):
         row = self.run("SELECT COALESCE(SUM(up), 0), COUNT(*) FROM votes WHERE suggestion_id = ?", suggestion_id).fetchone()
         return row[0], row[1] - row[0]
+
+    # things the bot asked a mod to look at
+    def add_report(self, message_id, rule, user_id, channel_id, target_id):
+        self.run("INSERT OR REPLACE INTO reports (message_id, rule, user_id, channel_id, target_id, at) VALUES (?,?,?,?,?,?)",
+                 message_id, rule, user_id, channel_id, target_id, int(time.time()))
+
+    def report_on(self, message_id):
+        return self.run("SELECT * FROM reports WHERE message_id = ?", message_id).fetchone()
+
+    def close_report(self, message_id, status):
+        self.run("UPDATE reports SET status = ? WHERE message_id = ?", status, message_id)
 
     # private messages
     def dm_for(self, user_id):

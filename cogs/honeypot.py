@@ -112,7 +112,7 @@ class Honeypot(commands.Cog):
 
     async def cannot_kick(self, member, why):
         log.warning("Honeypot could not kick %s: %s", member, why)
-        await self.bot.alert(embed("The honeypot could not kick someone", why, c.RED, Member=who(member)))
+        await self.bot.alert(embed("The honeypot could not kick someone", why, c.RED, Member=who(member)), ping=True)
 
     async def catch(self, member, message):
         me = member.guild.me

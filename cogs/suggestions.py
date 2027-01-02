@@ -120,6 +120,9 @@ class Suggestions(commands.Cog):
                 or m.type not in (discord.MessageType.default, discord.MessageType.reply)
                 or not (m.content.strip() or m.attachments)):
             return
+        automod = self.bot.get_cog("AutoMod")
+        if automod and not util.is_staff(m.author) and await automod.bad_link(m):
+            return      # automod removes it
         files, skipped = await Tickets.attachments([m], 9_000_000)
         match = await self.find_match(m.channel, m.content)
         if match and await self.tell_repeat(m, *match, files, skipped):

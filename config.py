@@ -9,6 +9,8 @@ STAFF_ROLES = (ADMIN_ROLE, MOD_LEAD_ROLE, MOD_ROLE)
 # Where things go
 MOD_LOG_CHANNEL = 1345205923605643304      # every action and audit log entry
 MOD_BOT_CHANNEL = 1526828300268212285      # alerts that need a mod's attention
+ALERT_ROLE_NAME = "Moderation Alerts"       # made by the bot. Staff give it to themselves to be pinged
+MODS_CHANNEL_NAMES = ("mods", "modchat", "modschat")   # where the button for it goes, without emoji or dashes
 TRANSCRIPT_CHANNEL = 1447385687702638692   # closed tickets
 SUPPORT_CHANNEL = 1432905828758978764      # the "open a ticket" message
 TICKET_CATEGORY = 1488384030301749300      # "Support Tickets", where new tickets are made
@@ -40,6 +42,21 @@ REPEAT_SECONDS = 30       # ...within this many seconds
 MASS_PING_COUNT = 5       # this many different people or roles in one message
 AUTO_WARN_COOLDOWN = 20   # one burst of spam = one warning
 ALERT_AFTER = 3           # tell the mods after this many automatic warnings in an hour
+
+# The bylaws. The bot removes other servers' invites and scam links by itself, and only asks mods to look at the rest.
+# Partner servers. Any invite that leads to one of these is fine to post anywhere, whoever made the link.
+ALLOWED_SERVERS = (
+    1505260592649338981,  # Mesh America
+)
+PROMO_CHANNEL_NAME = "buy-sell-trade-promo"   # invites and ads are fine in here
+REPORT_COOLDOWN = 10      # minutes before the same person is reported again for the same thing
+SCAM_LIST = "https://raw.githubusercontent.com/Discord-AntiScam/scam-links/main/list.json"
+
+# Arguments. Angry words, shouting and !!! add up, and at least two people have to be at it.
+ARGUMENT_MINUTES = 5      # how far back to look
+ARGUMENT_POINTS = 7       # lower = more alerts, higher = fewer
+ARGUMENT_SLOW_SECONDS = 120   # slow mode while staff review
+ARGUMENT_QUIET = 20       # minutes before the same channel can set off a new alert
 
 # Tickets
 MAX_OPEN_TICKETS = 2      # per person

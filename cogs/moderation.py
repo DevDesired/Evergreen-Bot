@@ -417,13 +417,13 @@ class Moderation(commands.Cog):
             await self.bot.audit(embed("Turned away by raid mode", color=c.AMBER, Member=who(member),
                                        Account_made=discord.utils.format_dt(member.created_at, "R")))
         except discord.HTTPException as err:
-            await self.bot.alert(embed("Raid mode could not kick someone", str(err), c.RED, Member=who(member)))
+            await self.bot.alert(embed("Raid mode could not kick someone", str(err), c.RED, Member=who(member)), ping=True)
 
     @tasks.loop(hours=1)
     async def raid_reminder(self):
         if self.raid_reminder.current_loop and self.bot.store.get("raid"):
             await self.bot.alert(embed("Raid mode is still on", f"{self.raid_kicks} people turned away so far. "
-                                       "Use `/raid disable` when it is over.", c.AMBER))
+                                       "Use `/raid disable` when it is over.", c.AMBER), ping=True)
 
 
 async def setup(bot):

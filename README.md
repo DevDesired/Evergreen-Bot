@@ -27,6 +27,14 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 Either one sends the person a DM with the outcome. If a new one uses much the same words as one that is waiting or accepted,
 the person is pointed to that one instead, with a button to post theirs anyway.
 
+**By-laws:** the bot removes slurs (through Discord's own AutoMod), known scam links and invites to other servers, and gives a warning.
+Possible threats, private information, harassment, adult content, politics and advertising are only reported to mods, with Warn, Timeout,
+Delete and Dismiss buttons. It also reports arguments as they heat up, with a button that slows the channel while staff review. Word lists are
+in `rules.py`, and the limits are in `config.py`.
+
+**Moderation Alerts role:** the bot makes this role and posts a button for it in #mods. Staff who turn it on are pinged for reports,
+arguments, scam links and anything the bot could not handle.
+
 **Offline alerts:** the bot posts when an observer has sent nothing for 30 minutes, when a repeater has not been heard for
 4 days, when they come back, and when the analyzer itself stops answering. The channel and times are in `config.py`.
 

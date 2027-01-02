@@ -12,11 +12,11 @@ import util
 from store import Store
 
 log = logging.getLogger("evergreen")
-COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals", "suggestions", "watch")
+COGS = ("moderation", "automod", "tickets", "logs", "members", "announce", "counter", "info", "honeypot", "dms", "appeals", "suggestions", "watch", "reports", "alertrole")
 
 NEEDED = ("view_channel", "send_messages", "embed_links", "attach_files", "read_message_history",
           "manage_messages", "manage_channels", "manage_roles", "kick_members", "ban_members",
-          "moderate_members", "view_audit_log", "mention_everyone", "connect")
+          "moderate_members", "manage_guild", "view_audit_log", "mention_everyone", "connect")
 
 
 class Tree(app_commands.CommandTree):
@@ -42,6 +42,7 @@ class EvergreenBot(commands.Bot):
         intents = discord.Intents.none()
         intents.guilds = intents.members = intents.moderation = True
         intents.dm_messages = True
+        intents.auto_moderation_execution = True
         intents.guild_messages = intents.message_content = True
         intents.guild_reactions = intents.voice_states = intents.invites = intents.expressions = True
         super().__init__(
@@ -134,7 +135,15 @@ class EvergreenBot(commands.Bot):
     async def audit(self, e, **kw):
         return await self.post(c.MOD_LOG_CHANNEL, e, **kw)
 
-    async def alert(self, e, **kw):
+    def alert_role(self):
+        role_id = self.store.get("alert_role")
+        return self.home.get_role(role_id) if role_id and self.home else None
+
+    async def alert(self, e, ping=False, **kw):
+        """Post in the Mod-Bot channel. ping=True is for things that need a mod to look right away."""
+        role = self.alert_role() if ping else None
+        if role:
+            kw.update(content=role.mention, allowed_mentions=discord.AllowedMentions(roles=[role]))
         return await self.post(c.MOD_BOT_CHANNEL, e, **kw)
 
 
