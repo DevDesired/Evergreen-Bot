@@ -54,6 +54,7 @@ COUNTER_MINUTES = 10      # Discord only allows 2 renames every 10 minutes, so d
 # Alerts when observers or repeaters go quiet
 WATCH_CHANNEL = 1588813948033958019   # where they are posted
 ANALYZER = "https://analyzer.evergreenmesh.com"
+LIST_MINUTES = 10         # how often the /observers list updates itself
 OBSERVER_MINUTES = 30     # an observer that has sent nothing for this long is offline
 REPEATER_HOURS = 96       # repeaters only advertise every 47 hours by default, so this allows for one missed advert
 REPEATER_KNOWN_HOURS = 24 # ignore repeaters that were only around for less than this, like ones passing through

@@ -126,6 +126,7 @@ class Watch(commands.Cog):
         self.fails = 0
         self.wait_until = 0     # do not judge observers until they have had time to reconnect
         self.latest = None      # the last list of observers
+        self.listed_at, self.listed_down = 0, set()
         bot.add_view(ListButtons(self))
 
     def cog_unload(self):
@@ -173,7 +174,10 @@ class Watch(commands.Cog):
         seen = {str(o["id"]): (label(o.get("name")), stamp(o.get("last_seen")), str(o.get("iata") or "")) for o in observers}
         down = await self.compare("observers", seen, c.OBSERVER_MINUTES * 60, now, self.observer_alert, pause=now < self.wait_until)
 
-        await self.update_list(observers, now)
+        # Also right away when someone drops or comes back, so the list never disagrees with the alerts
+        if now - self.listed_at >= c.LIST_MINUTES * 60 - 30 or set(down) != self.listed_down:
+            self.listed_at, self.listed_down = now, set(down)
+            await self.update_list(observers, now)
 
         if self.round % REPEATERS_EVERY == 0:
             nodes = await self.ask("/api/nodes?role=repeater&limit=5000", "nodes")
@@ -349,7 +353,7 @@ class Watch(commands.Cog):
         """The public list: always the first page."""
         e, _, pages = self.roll_call(found, now)
         count = f"Page 1 of {pages} · " if pages > 1 else ""
-        e.set_footer(text=f"{count}Updates every {CHECK_MINUTES} minutes", icon_url=c.LOGO)
+        e.set_footer(text=f"{count}Updates every {c.LIST_MINUTES} minutes", icon_url=c.LOGO)
         return e
 
     async def say(self, e):
