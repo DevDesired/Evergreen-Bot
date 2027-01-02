@@ -25,6 +25,9 @@ Role IDs, channel IDs and spam limits are in `config.py`.
 Either one sends the person a DM with the outcome. If a new one uses much the same words as one that is waiting or accepted,
 the person is pointed to that one instead, with a button to post theirs anyway.
 
+**Offline alerts:** the bot posts when an observer has sent nothing for 30 minutes, when a repeater has not been heard for
+4 days, when they come back, and when the analyzer itself stops answering. The channel and times are in `config.py`.
+
 **Ban appeals** happen in DMs. Discord blocks messages between a bot and someone it shares no server with, unless that
 person adds the bot to their own account. The ban DM has a button for that and a form to fill out. This needs **User
 Install** turned on (Installation page) and **Public Bot** turned on (Bot page) at discord.com/developers.

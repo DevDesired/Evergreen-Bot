@@ -29,10 +29,13 @@ class Counter(commands.Cog):
         if not self.presence.is_running():
             self.presence.start()
 
-    async def count(self):
-        """Nodes heard lately, or None if the analyzer did not answer."""
-        stats = await self.fetch()
-        return stats["totalNodes"] if stats else None
+    @staticmethod
+    def channel_name(stats):
+        """Like '📡 278 📱 28 💬 23'."""
+        numbers = {**(stats.get("counts") or {}), "observers": stats.get("totalObservers")}
+        parts = [f"{icon} {numbers[kind]:,}" for kind, icon in c.COUNTER_ICONS.items()
+                 if isinstance(numbers.get(kind), int) and numbers[kind] > 0]
+        return " ".join(parts) or f"🌲 {stats['totalNodes']:,} nodes"
 
     async def fetch(self):
         try:
@@ -50,10 +53,10 @@ class Counter(commands.Cog):
 
     @tasks.loop(minutes=c.COUNTER_MINUTES)
     async def refresh(self):
-        count = await self.count()
-        if count is None:
-            return      # keep showing the last number
-        name = c.COUNTER_NAME.format(count=f"{count:,}")
+        stats = await self.fetch()
+        if stats is None:
+            return      # keep showing the last numbers
+        name = self.channel_name(stats)
         guild = self.bot.home
         try:
             channel = guild.get_channel(self.bot.store.get("counter") or 0)

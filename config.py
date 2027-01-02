@@ -46,9 +46,17 @@ MAX_OPEN_TICKETS = 2      # per person
 
 # The node counter at the top of the channel list. It is made the first time the bot starts.
 STATS_URL = "https://analyzer.evergreenmesh.com/api/stats"
-COUNTER_NAME = "🌲 Active Nodes: {count}"
+# One emoji for each number in its name. A type with none heard is left out.
+COUNTER_ICONS = {"repeaters": "📡", "companions": "📱", "rooms": "💬", "sensors": "🌡️", "observers": "👀"}
 STATUS_SECONDS = 30       # how often the bot's status switches to the next number
 COUNTER_MINUTES = 10      # Discord only allows 2 renames every 10 minutes, so do not go below 6
+
+# Alerts when observers or repeaters go quiet
+WATCH_CHANNEL = 1588813948033958019   # where they are posted
+ANALYZER = "https://analyzer.evergreenmesh.com"
+OBSERVER_MINUTES = 30     # an observer that has sent nothing for this long is offline
+REPEATER_HOURS = 96       # repeaters only advertise every 47 hours by default, so this allows for one missed advert
+REPEATER_KNOWN_HOURS = 24 # ignore repeaters that were only around for less than this, like ones passing through
 
 INVITE = "https://discord.gg/PArja8BFaH"    # sent to people when they are unbanned
 WEBSITE = "https://evergreenmesh.com"
