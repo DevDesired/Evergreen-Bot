@@ -16,7 +16,8 @@ log = logging.getLogger("evergreen.watch")
 CHECK_MINUTES = 2
 REPEATERS_EVERY = 15        # look at repeaters on every 15th check, so twice an hour
 FAILS = 5                   # this many failed checks in a row means the analyzer is down
-SHOW = 20                   # names in one message
+SHOW = 20                   # names in one alert
+PER_PAGE = 15               # observers on each page of the list
 
 
 def stamp(text):
@@ -32,12 +33,100 @@ def label(text):
     return text.replace("[", "(").replace("]", ")")
 
 
+class SearchForm(discord.ui.Modal, title="Find an observer"):
+    words = discord.ui.TextInput(label="Name or airport code", placeholder="Like salem, or SEA", max_length=60)
+
+    def __init__(self, cog, pages=None):
+        super().__init__(timeout=600)
+        self.cog, self.pages = cog, pages
+
+    async def on_submit(self, i):
+        search = " ".join(self.words.value.split())
+        if self.pages is None:
+            return await self.cog.browse(i, search=search)
+        self.pages.page, self.pages.search = 0, search
+        await self.pages.show(i)
+
+    async def on_error(self, i, error):
+        await self.cog.bot.tree.on_error(i, error)
+
+
+class ListButtons(discord.ui.View):
+    """Under the public list. Both open a private copy, so nobody changes what others see."""
+    def __init__(self, cog, more=True):
+        super().__init__(timeout=None)
+        self.cog = cog
+        if not more:
+            self.remove_item(self.all_pages)
+
+    async def on_error(self, i, error, item):
+        await self.cog.bot.tree.on_error(i, error)
+
+    @discord.ui.button(label="Next page", emoji="▶️", style=discord.ButtonStyle.secondary, custom_id="observers:pages")
+    async def all_pages(self, i, button):
+        await self.cog.browse(i, page=1)
+
+    @discord.ui.button(label="Search", emoji="🔎", style=discord.ButtonStyle.primary, custom_id="observers:search")
+    async def search(self, i, button):
+        await i.response.send_modal(SearchForm(self.cog))
+
+
+class Pages(discord.ui.View):
+    """One person's private copy of the list."""
+    def __init__(self, cog, found, page=0, search=""):
+        super().__init__(timeout=800)       # Discord stops private messages being changed after 15 minutes
+        self.cog, self.found, self.page, self.search, self.last = cog, found, page, search, None
+
+    def embed(self):
+        e, self.page, pages = self.cog.roll_call(self.found, int(time.time()), self.page, self.search)
+        e.set_footer(text=f"Page {self.page + 1} of {pages}", icon_url=c.LOGO)
+        self.back.disabled = self.page == 0
+        self.forward.disabled = self.page >= pages - 1
+        self.everyone.disabled = not self.search
+        return e
+
+    async def show(self, i):
+        self.last = i
+        self.found = self.cog.latest if self.cog.latest is not None else self.found
+        await i.response.edit_message(embed=self.embed(), view=self)
+
+    async def on_timeout(self):
+        try:
+            await self.last.edit_original_response(view=None)
+        except (discord.HTTPException, AttributeError):
+            pass
+
+    async def on_error(self, i, error, item):
+        await self.cog.bot.tree.on_error(i, error)
+
+    @discord.ui.button(label="Back", emoji="◀️", style=discord.ButtonStyle.secondary)
+    async def back(self, i, button):
+        self.page -= 1
+        await self.show(i)
+
+    @discord.ui.button(label="Next", emoji="▶️", style=discord.ButtonStyle.secondary)
+    async def forward(self, i, button):
+        self.page += 1
+        await self.show(i)
+
+    @discord.ui.button(label="Search", emoji="🔎", style=discord.ButtonStyle.primary)
+    async def find(self, i, button):
+        await i.response.send_modal(SearchForm(self.cog, self))
+
+    @discord.ui.button(label="Show all", style=discord.ButtonStyle.secondary)
+    async def everyone(self, i, button):
+        self.page, self.search = 0, ""
+        await self.show(i)
+
+
 class Watch(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
         self.round = 0
         self.fails = 0
         self.wait_until = 0     # do not judge observers until they have had time to reconnect
+        self.latest = None      # the last list of observers
+        bot.add_view(ListButtons(self))
 
     def cog_unload(self):
         self.look.cancel()
@@ -71,6 +160,7 @@ class Watch(commands.Cog):
                                         f"{FAILS * CHECK_MINUTES} minutes. Offline alerts are paused until it is back.", c.RED)):
                     self.bot.store.set("analyzer_down", now - FAILS * CHECK_MINUTES * 60)
             return
+        self.latest = observers
         if self.fails:
             self.wait_until = now + c.OBSERVER_MINUTES * 60
         self.fails = 0
@@ -82,6 +172,8 @@ class Watch(commands.Cog):
 
         seen = {str(o["id"]): (label(o.get("name")), stamp(o.get("last_seen")), str(o.get("iata") or "")) for o in observers}
         down = await self.compare("observers", seen, c.OBSERVER_MINUTES * 60, now, self.observer_alert, pause=now < self.wait_until)
+
+        await self.update_list(observers, now)
 
         if self.round % REPEATERS_EVERY == 0:
             nodes = await self.ask("/api/nodes?role=repeater&limit=5000", "nodes")
@@ -148,9 +240,9 @@ class Watch(commands.Cog):
         return embed(f"🟠 {len(keys)} repeaters not heard in {days}" if many else f"🟠 Repeater not heard in {days}", text, c.AMBER)
 
     @staticmethod
-    def listed(keys, line, show=SHOW):
+    def listed(keys, line):
         rows, size = [], 0
-        for k in keys[:show]:
+        for k in keys[:SHOW]:
             row = line(k)
             size += len(row) + 1
             if size > 3600:
@@ -168,7 +260,7 @@ class Watch(commands.Cog):
                 return say_duration(seconds // size * size)
         return "a minute"
 
-    @app_commands.command(description="Post a fresh list of online observers in the observer status channel.")
+    @app_commands.command(description="Post a list of online observers that keeps itself up to date.")
     @app_commands.default_permissions(manage_messages=True)
     @app_commands.guild_only()
     @admin_only()
@@ -178,7 +270,7 @@ class Watch(commands.Cog):
             found = await self.ask("/api/observers", "observers")
         except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
             return await reply(i, embed("Could not do that", "The analyzer is not answering right now. Try again in a minute.", c.RED))
-        sent = await self.bot.post(c.WATCH_CHANNEL, self.roll_call(found, int(time.time())))
+        sent = await self.bot.post(c.WATCH_CHANNEL, self.board(found, int(time.time())), view=self.list_view(found))
         if sent is None:
             return await reply(i, embed("Could not do that", f"I could not post in <#{c.WATCH_CHANNEL}>. Check my permissions there.", c.RED))
         old = self.bot.store.get("observer_list")
@@ -192,21 +284,72 @@ class Watch(commands.Cog):
         await reply(i, embed("Posted", f"[See the list]({sent.jump_url})"))
         await self.bot.audit(embed("Observer list posted", f"[Jump to it]({sent.jump_url})", c.BLUE, By=who(i.user)))
 
-    def roll_call(self, found, now):
+    async def update_list(self, found, now):
+        """Keep the newest /observers list current."""
+        posted = self.bot.store.get("observer_list")
+        channel = self.bot.get_channel(c.WATCH_CHANNEL)
+        if not posted or channel is None:
+            return
+        try:
+            await channel.get_partial_message(posted).edit(embed=self.board(found, now), view=self.list_view(found))
+        except discord.NotFound:        # someone deleted it, so stop until /observers is used again
+            if self.bot.store.get("observer_list") == posted:
+                self.bot.store.set("observer_list", None)
+        except discord.HTTPException as err:
+            log.warning("Could not update the observer list: %s", err)
+
+    async def current(self):
+        """The observers from the last check, or fresh ones right after a restart."""
+        return self.latest if self.latest is not None else await self.ask("/api/observers", "observers")
+
+    async def browse(self, i, page=0, search=""):
+        """Open someone's own private copy of the list."""
+        await i.response.defer(ephemeral=True, thinking=True)
+        try:
+            pages = Pages(self, await self.current(), page, search)
+        except (aiohttp.ClientError, asyncio.TimeoutError, KeyError, TypeError, ValueError):
+            return await reply(i, embed("Could not do that", "The analyzer is not answering right now. Try again in a minute.", c.RED))
+        pages.last = i
+        await i.edit_original_response(embed=pages.embed(), view=pages)
+
+    def list_view(self, found):
+        return ListButtons(self, more=len(found) > PER_PAGE)
+
+    def roll_call(self, found, now, page=0, search=""):
+        """One page of the list. Returns the embed and how many pages there are."""
         found = sorted(found, key=lambda o: str(o.get("name") or "").lower())
+        words = search.lower().split()
+        if words:
+            found = [o for o in found if all(w in f"{o.get('name') or ''} {o.get('iata') or ''}".lower() for w in words)]
         online = [o for o in found if now - stamp(o.get("last_seen")) <= c.OBSERVER_MINUTES * 60]
         offline = [o for o in found if o not in online]
+        rows = online + offline
+        pages = max(1, -(-len(rows) // PER_PAGE))
+        page = min(max(page, 0), pages - 1)
 
         def line(o):
             area = f" ({label(o['iata'])})" if o.get("iata") else ""
             if o in offline:
                 return f"🔴 **{label(o.get('name'))}**{area}, last heard <t:{stamp(o.get('last_seen'))}:R>"
             return f"🟢 **{label(o.get('name'))}**{area}, {o.get('packetsLastHour') or 0:,} packets this hour"
-        text = self.listed(online + offline, line, 100) or "Nobody is feeding the analyzer right now."
-        e = embed(f"👀 Observers online: {len(online)}", text, c.GREEN if online else c.RED)
+        text = "\n".join(line(o) for o in rows[page * PER_PAGE:(page + 1) * PER_PAGE])
+        if words:
+            title = f"🔎 {len(rows)} {'match' if len(rows) == 1 else 'matches'} for \"{cut(search, 50)}\""
+            text = text or "No observer has that in its name or area. Try a shorter word, or an airport code like `SEA`."
+        else:
+            title = f"👀 Observers online: {len(online)}"
+            text = text or "Nobody is feeding the analyzer right now."
+        e = embed(title, text, c.GREEN if online else c.RED)
         if offline:
             e.add_field(name="Offline", value=str(len(offline)))
         e.add_field(name="See more", value=f"[Observers page]({c.ANALYZER}/#/observers)")
+        return e, page, pages
+
+    def board(self, found, now):
+        """The public list: always the first page."""
+        e, _, pages = self.roll_call(found, now)
+        count = f"Page 1 of {pages} · " if pages > 1 else ""
+        e.set_footer(text=f"{count}Updates every {CHECK_MINUTES} minutes", icon_url=c.LOGO)
         return e
 
     async def say(self, e):
